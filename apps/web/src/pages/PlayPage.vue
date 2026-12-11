@@ -10,6 +10,7 @@ import DiceTray from '../ui/DiceTray.vue'
 import TeamPicker from '../ui/TeamPicker.vue'
 import UnitInspector from '../ui/UnitInspector.vue'
 import EpicHand from '../ui/EpicHand.vue'
+import GameLog from '../ui/GameLog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -330,12 +331,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           <EpicHand v-if="store.game.status === 'playing'" seat="A" />
           <EpicHand v-if="store.game.status === 'playing'" seat="B" />
           <DiceTray />
-          <div class="ink-panel max-h-40 overflow-y-auto p-3">
-            <h3 class="comic-title text-lg">Log</h3>
-            <ul class="mt-2 space-y-1 text-xs text-white/80">
-              <li v-for="l in store.game.log" :key="l.id">{{ l.text }}</li>
-            </ul>
-          </div>
+          <GameLog />
         </aside>
       </div>
     </template>
