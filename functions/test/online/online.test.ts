@@ -154,7 +154,7 @@ describe('online match through the emulators', () => {
   })
 
   it('rejects malformed actions and stale versions', async () => {
-    await expectError(dispatch(host, { type: 'moveUnit', unitId: 'x', x: 'far', y: 0 }), 'invalid-argument')
+    await expectError(dispatch(host, { type: 'moveUnit', unitId: 'x', x: 'far', y: 0 } as Record<string, unknown>), 'invalid-argument')
     await expectError(dispatch(host, { type: 'joinSeat', seat: 'B', uid: host.uid, name: 'x' }), 'permission-denied')
     await expectError(call(host, 'dispatch', { gameId: '../codes', action: { type: 'resolveRoll' } }), 'invalid-argument')
     const { version, activeSeat } = await publicState(host)
