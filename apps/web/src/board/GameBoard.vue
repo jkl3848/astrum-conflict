@@ -65,9 +65,10 @@ function onBuilding(id: string) {
   if (store.game?.status === 'setup') store.selectBuilding(id)
 }
 
-const camDist = 22
+// Initial pose only; BoardControls refits the board to the canvas once it has a size.
+const camDist = 30
 const camPolar = 0.88
-const camAzimuth = Math.PI / 4
+const camAzimuth = (5 * Math.PI) / 4
 const camPos: [number, number, number] = [
   BOARD_CENTER + camDist * Math.sin(camPolar) * Math.sin(camAzimuth),
   camDist * Math.cos(camPolar),
