@@ -1,6 +1,6 @@
 import type { Faction, StatusId, TeamList } from '../types.js'
 import type { SeatId } from './board.js'
-import type { DiceRollView, PlayMode } from './state.js'
+import type { DiceRollView, MatchEndReason, MatchWinner, PlayMode } from './state.js'
 
 /** Every state transition the match supports. All payloads are JSON-serializable. */
 export type MatchAction =
@@ -60,8 +60,11 @@ export type MatchEvent =
       type: 'recoveryResolved'
       round: number
       bleed: { unitId: string; damage: number; downed: boolean }[]
+      /** Objective tokens gained this Refresh Phase. */
+      objectiveTokens: Record<SeatId, number>
     }
   | { type: 'roundStarted'; round: number; startingSeat: SeatId }
+  | { type: 'matchFinished'; winner: MatchWinner; reason: MatchEndReason; scores: Record<SeatId, number> }
   | { type: 'epicDrawn'; seat: SeatId; cardId: string }
   | { type: 'epicPlayed'; seat: SeatId; cardId: string; targetUnitId: string }
   | { type: 'matchStarted' }

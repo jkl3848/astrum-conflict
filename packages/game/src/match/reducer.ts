@@ -4,10 +4,12 @@ import { applyBleedDamage, refreshPhase } from '../engine/recovery.js'
 import type { Ability, Faction, StatusId, TeamList, UnitState } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
+  buildingCenter,
   cellKey,
   clampCell,
   defaultBuildings,
   diceFormula,
+  isInsideBuilding,
   otherSeat,
   placementError,
   type SeatId,
@@ -23,7 +25,7 @@ import {
   targetingError,
 } from './selectors.js'
 import { epicDeckForList, placeList, sampleLists, unitEliminationPoints } from './setup.js'
-import { clonePlain, type DiceRollView, type MatchState } from './state.js'
+import { clonePlain, type DiceRollView, type MatchEndReason, type MatchState, type MatchWinner } from './state.js'
 
 export { unitAbilities } from './rules.js'
 
@@ -339,7 +341,12 @@ function confirmSetup(tx: Tx): HandlerResult {
   s.epics.A = { deck: epicDeckForList(s.lists.A, tx.ctx.rng), hand: [], discard: [] }
   s.epics.B = { deck: epicDeckForList(s.lists.B, tx.ctx.rng), hand: [], discard: [] }
   s.activation = null
-  log(tx, `Buildings locked. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
+  s.objectives = placeObjectives(s)
+  s.objectiveTokens = { A: 0, B: 0 }
+  s.winner = null
+  s.endReason = null
+  const placed = s.objectives.length ? ` ${s.objectives.length} objective tokens placed.` : ''
+  log(tx, `Buildings locked.${placed} ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
   tx.events.push({ type: 'setupConfirmed' })
 }
 
@@ -362,6 +369,19 @@ function scenarioStartSeat(s: MatchState): SeatId {
 function roundStartSeat(s: MatchState, round: number): SeatId {
   const first = scenarioStartSeat(s)
   return round % 2 === 1 ? first : otherSeat(first)
+}
+
+/**
+ * Control Point setup: 3 objective tokens in the center square of buildings. The rules
+ * have players alternate choosing buildings (B first); the engine places them in the
+ * first three buildings in board order.
+ */
+function placeObjectives(s: MatchState) {
+  if (s.scenarioId !== 'control-point') return []
+  return s.buildings.slice(0, 3).map((b, i) => {
+    const c = buildingCenter(b)
+    return { id: `obj-${i + 1}`, buildingId: b.id, x: c.x, y: c.y }
+  })
 }
 
 function playerLabel(s: MatchState, seat: SeatId): string {
@@ -627,7 +647,10 @@ function resolveRoll(tx: Tx): HandlerResult {
       : `${source ? charName(source) : 'The attack'} deals no damage to ${charName(target)}.`,
   )
   tx.events.push({ type: 'unitDamaged', unitId: target.id, sourceUnitId: roll.unitId ?? null, damage: dealt, hp: target.hp, cause: 'attack' })
-  if (target.hp === 0) downUnit(tx, target)
+  if (target.hp === 0) {
+    downUnit(tx, target)
+    checkWipeout(tx)
+  }
 }
 
 /** Defensive Action (08-unit-actions): spend Energy to gain 1 Shield; ends the turn. */
@@ -679,11 +702,11 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
   }
   log(tx, `${name} activated. All units have activated.`)
   endRound(tx)
-  tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: s.activeSeat, newRound: true })
+  tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: s.activeSeat, newRound: s.status === 'playing' })
 }
 
 // ---------------------------------------------------------------------------
-// Recovery
+// Recovery, scoring and the end of the game
 
 function isImmune(u: UnitState, status: StatusId): boolean {
   return unitTraits(u).immune.includes(status)
@@ -691,7 +714,9 @@ function isImmune(u: UnitState, status: StatusId): boolean {
 
 /**
  * Recovery Phase (07-gameplay-overview, 16-status-effects): Bleed deals its damage at the
- * start, then units unexhaust, replenish Energy and lose 1 of each status token.
+ * start, then units unexhaust, replenish Energy and lose 1 of each status token. At the end
+ * of the Refresh Phase scenario objectives score (18-scenarios). The game ends after the
+ * last round's recovery (06-winning).
  */
 function endRound(tx: Tx) {
   const s = tx.s
@@ -709,18 +734,87 @@ function endRound(tx: Tx) {
   }
 
   s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses })
+  const gained = scoreObjectives(tx)
   log(tx, 'Units unexhausted, Energy replenished, 1 of each status token removed.')
   tx.events.push({
     type: 'recoveryResolved',
     round,
     bleed: bleed.results.map((r) => ({ unitId: r.unitId, damage: r.damage, downed: r.downed })),
+    objectiveTokens: gained,
   })
 
+  if (checkWipeout(tx)) return
+  if (round >= gameConstants.maxRounds) {
+    finishByScore(tx, 'rounds')
+    return
+  }
   s.round = round + 1
   s.phase = 'action'
   s.activeSeat = roundStartSeat(s, s.round)
   log(tx, `Round ${s.round} begins — ${playerLabel(s, s.activeSeat)} activates first.`)
   tx.events.push({ type: 'roundStarted', round: s.round, startingSeat: s.activeSeat })
+}
+
+/**
+ * Control Point: each player gains an objective token for each objective building they
+ * control — a standing unit of theirs inside and no standing enemy inside.
+ */
+function scoreObjectives(tx: Tx): Record<SeatId, number> {
+  const s = tx.s
+  const gained: Record<SeatId, number> = { A: 0, B: 0 }
+  const scenario = currentScenario(s)
+  if (!scenario || s.scenarioId !== 'control-point') return gained
+  for (const obj of s.objectives ?? []) {
+    const b = s.buildings.find((x) => x.id === obj.buildingId)
+    if (!b) continue
+    const seats = new Set(s.units.filter((u) => !u.downed && isInsideBuilding(b, u.pos.x, u.pos.y)).map((u) => u.seat))
+    if (seats.size !== 1) continue
+    const seat = [...seats][0]
+    gained[seat] += 1
+  }
+  s.objectiveTokens ??= { A: 0, B: 0 }
+  for (const seat of ['A', 'B'] as const) {
+    if (!gained[seat]) continue
+    s.objectiveTokens[seat] += gained[seat]
+    const pts = gained[seat] * scenario.objectivePoints
+    s.scores[seat] += pts
+    log(tx, `${playerLabel(s, seat)} controls ${gained[seat]} building${gained[seat] === 1 ? '' : 's'}: +${gained[seat]} objective token${gained[seat] === 1 ? '' : 's'} (${pts} pts).`)
+  }
+  return gained
+}
+
+/** "If all units on a team are Downed, the other team wins" (06-winning). */
+function checkWipeout(tx: Tx): boolean {
+  const s = tx.s
+  if (s.status !== 'playing') return s.status === 'finished'
+  const wiped = (seat: SeatId) => {
+    const team = s.units.filter((u) => u.seat === seat)
+    return team.length > 0 && team.every((u) => u.downed)
+  }
+  const a = wiped('A')
+  const b = wiped('B')
+  if (a && b) finishByScore(tx, 'wipeout')
+  else if (a) finish(tx, 'B', 'wipeout')
+  else if (b) finish(tx, 'A', 'wipeout')
+  return a || b
+}
+
+function finishByScore(tx: Tx, reason: MatchEndReason) {
+  const { A, B } = tx.s.scores
+  finish(tx, A === B ? 'draw' : A > B ? 'A' : 'B', reason)
+}
+
+function finish(tx: Tx, winner: MatchWinner, reason: MatchEndReason) {
+  const s = tx.s
+  s.status = 'finished'
+  s.winner = winner
+  s.endReason = reason
+  s.activation = null
+  if (s.lastRoll) s.lastRoll.pending = false
+  const why = reason === 'wipeout' ? 'every unit on a team is Downed' : `${gameConstants.maxRounds} rounds played`
+  const result = winner === 'draw' ? 'Draw' : `${playerLabel(s, winner)} wins`
+  log(tx, `Game over (${why}). ${result} — ${s.scores.A} to ${s.scores.B}.`)
+  tx.events.push({ type: 'matchFinished', winner, reason, scores: { ...s.scores } })
 }
 
 // ---------------------------------------------------------------------------
@@ -805,7 +899,10 @@ function adjustStat(tx: Tx, unitId: string, stat: 'hp' | 'energy', delta: number
       u.downed = false
       log(tx, `${charName(u)} is back up (${u.hp} HP).`)
     }
-    if (u.hp === 0 && !wasDown) downUnit(tx, u)
+    if (u.hp === 0 && !wasDown) {
+      downUnit(tx, u)
+      checkWipeout(tx)
+    }
   } else {
     // Stunned: cannot gain Energy.
     if (delta > 0 && u.statuses.stunned) {

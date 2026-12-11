@@ -42,6 +42,17 @@ export interface DiceRollView {
   rerolls?: number
 }
 
+/** An objective token on the board (Control Point: the center square of a building). */
+export interface ObjectiveMarker {
+  id: string
+  buildingId: string
+  x: number
+  y: number
+}
+
+export type MatchWinner = SeatId | 'draw'
+export type MatchEndReason = 'rounds' | 'wipeout'
+
 export interface EpicZone {
   deck: string[]
   hand: string[]
@@ -91,6 +102,13 @@ export interface MatchState {
   lastRoll: DiceRollView | null
   /** In-progress activation, or null between activations. */
   activation: ActivationState | null
+  /** Scenario objective tokens on the board, placed when setup is confirmed. */
+  objectives: ObjectiveMarker[]
+  /** Objective tokens each seat has earned (each worth the scenario's objectivePoints). */
+  objectiveTokens: Record<SeatId, number>
+  /** Set when status becomes 'finished'. */
+  winner: MatchWinner | null
+  endReason: MatchEndReason | null
 }
 
 export function emptyEpicZone(): EpicZone {
@@ -132,6 +150,10 @@ export function createMatchState(opts: CreateMatchOptions): MatchState {
     logSeq: 1,
     lastRoll: null,
     activation: null,
+    objectives: [],
+    objectiveTokens: { A: 0, B: 0 },
+    winner: null,
+    endReason: null,
   }
   if (opts.playMode === 'online') {
     state.playMode = 'online'

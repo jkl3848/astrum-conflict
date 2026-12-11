@@ -764,7 +764,7 @@ describe('recovery phase', () => {
     expect(unit(state, EAGLE).freeMoveRemaining).toBe(gameConstants.freeMovement)
     expect(unit(state, JACK).hp).toBe(7)
     expect(unit(state, DIVINITY).statuses).toEqual({})
-    expect(events).toContainEqual({ type: 'recoveryResolved', round: 1, bleed: [{ unitId: EAGLE, damage: 2, downed: false }] })
+    expect(events).toContainEqual({ type: 'recoveryResolved', round: 1, bleed: [{ unitId: EAGLE, damage: 2, downed: false }], objectiveTokens: { A: 0, B: 0 } })
     expect(state.log.map((l) => l.text)).toContain('Eagle bleeds for 2 (3/5 HP).')
   })
 
@@ -783,7 +783,62 @@ describe('recovery phase', () => {
   })
 })
 
-describe('round order', () => {
+describe('control point scenario', () => {
+  it('places 3 objective tokens in building centers at setup', () => {
+    const s = playing()
+    expect(s.objectives).toEqual([
+      { id: 'obj-1', buildingId: 'b1', x: 9, y: 9 },
+      { id: 'obj-2', buildingId: 'b2', x: 14, y: 9 },
+      { id: 'obj-3', buildingId: 'b3', x: 9, y: 14 },
+    ])
+  })
+
+  it('awards a token (50 pts) per controlled objective building at the end of each Refresh Phase', () => {
+    let s = placeAt(playing(), [EAGLE, 9, 9], [JACK, 14, 8], [WOLFFE, 15, 10], [DIVINITY, 13, 13])
+    // b1: Eagle alone -> A. b2: Jack and Wolffe -> contested. b4 (13,13) has no objective.
+    const { state, events } = finishRound(s)
+    expect(state.objectiveTokens).toEqual({ A: 1, B: 0 })
+    expect(state.scores).toEqual({ A: 50, B: 0 })
+    expect(events.find((e) => e.type === 'recoveryResolved')).toMatchObject({ objectiveTokens: { A: 1, B: 0 } })
+    s = finishRound(state).state
+    expect(s.scores.A).toBe(100)
+  })
+})
+
+describe('end of game', () => {
+  it('ends after the last round with the higher score winning, and rejects further actions', () => {
+    let s = placeAt(playing(), [EAGLE, 9, 9])
+    const events: ApplyResult['events'] = []
+    for (let r = 0; r < gameConstants.maxRounds; r++) {
+      const out = finishRound(s)
+      s = out.state
+      events.push(...out.events)
+    }
+    expect(s.status).toBe('finished')
+    expect(s.round).toBe(gameConstants.maxRounds)
+    expect(s).toMatchObject({ winner: 'A', endReason: 'rounds', scores: { A: 50 * gameConstants.maxRounds, B: 0 } })
+    expect(events).toContainEqual({ type: 'matchFinished', winner: 'A', reason: 'rounds', scores: { A: 400, B: 0 } })
+    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 9, y: 8 })).toMatchObject({ ok: false, error: 'The match is over.' })
+    expect(apply(s, { type: 'adjustStat', unitId: EAGLE, stat: 'hp', delta: -1 }).ok).toBe(false)
+  })
+
+  it('is a draw on equal scores', () => {
+    let s = playing()
+    for (let r = 0; r < gameConstants.maxRounds; r++) s = finishRound(s).state
+    expect(s).toMatchObject({ status: 'finished', winner: 'draw' })
+  })
+
+  it('ends immediately when a team is wiped out', () => {
+    let s = playing()
+    s = ok(s, { type: 'adjustStat', unitId: 'B-blaze-1', stat: 'hp', delta: -99 })
+    s = ok(s, { type: 'adjustStat', unitId: 'B-siphon-2', stat: 'hp', delta: -99 })
+    s = patchUnit(placeAt(s, [WOLFFE, 0, 2]), WOLFFE, { hp: 1 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0.99, 0.99]) }))
+    const res = apply(s, { type: 'resolveRoll' })
+    expect(res.state).toMatchObject({ status: 'finished', winner: 'A', endReason: 'wipeout', activation: null })
+    expect(res.events).toContainEqual({ type: 'matchFinished', winner: 'A', reason: 'wipeout', scores: { A: 390, B: 0 } })
+  })
+
   it('round 1 starts with the scenario starting player and alternates after', () => {
     const s = playing()
     expect(s.activeSeat).toBe('A')
