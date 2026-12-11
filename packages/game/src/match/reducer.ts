@@ -2,7 +2,7 @@ import { gameConstants, getCharacter, getEpic, getUpgrade } from '../content/bun
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
 import { deriveUnitStats } from '../engine/stats.js'
 import type { Ability, Faction, TeamList, Upgrade, UnitState } from '../types.js'
-import type { MatchAction, MatchEvent } from './actions.js'
+import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import { cellKey, clampCell, defaultBuildings, diceFormula, otherSeat, placementError, type SeatId } from './board.js'
 import {
   canActWith,
@@ -51,9 +51,68 @@ type HandlerResult = string | void
  */
 export function applyAction(state: MatchState, action: MatchAction, ctx: MatchContext): ApplyResult {
   const tx: Tx = { s: clonePlain(state), ctx, events: [] }
+  const denied = actionGuardError(state, action, ctx.actor ?? null)
+  if (denied) return { ok: false, error: denied, state: tx.s, events: [] }
   const error = handle(tx, action)
   if (typeof error === 'string') return { ok: false, error, state: tx.s, events: tx.events }
   return { ok: true, state: tx.s, events: tx.events }
+}
+
+const LOBBY_ACTIONS: readonly MatchActionType[] = [
+  'setPlayMode',
+  'joinSeat',
+  'setReady',
+  'setFaction',
+  'assignTeam',
+  'clearTeam',
+  'startMatch',
+  'quickStart',
+]
+const SETUP_ACTIONS: readonly MatchActionType[] = ['moveBuilding', 'rotateBuildingEntrance', 'confirmSetup']
+/** Actions only the active seat may take. */
+const TURN_ACTIONS: readonly MatchActionType[] = [
+  'moveUnit',
+  'useAbility',
+  'rollAttack',
+  'endActivation',
+  'playEpic',
+]
+/** Manual trackers: allowed for either seat while playing. */
+const TRACKER_ACTIONS: readonly MatchActionType[] = ['drawEpic', 'adjustStat', 'toggleStatus']
+
+/**
+ * Who may take `action` in the match's current status. `actor` is the seat of the player
+ * issuing it, or null when the caller is trusted / does not know (local hotseat). This is
+ * the check a server uses to validate moves; handlers still validate the move itself.
+ */
+export function actionGuardError(state: MatchState, action: MatchAction, actor: SeatId | null): string | null {
+  const t = action.type
+  if (state.status === 'finished') return 'The match is over.'
+  if (LOBBY_ACTIONS.includes(t) && state.status !== 'lobby') return 'The match has already started.'
+  if (SETUP_ACTIONS.includes(t) && state.status !== 'setup') return 'Not in setup.'
+  if ((TURN_ACTIONS.includes(t) || TRACKER_ACTIONS.includes(t)) && state.status !== 'playing') {
+    return 'The match is not in play.'
+  }
+  if (actor === null) return null
+  if (TURN_ACTIONS.includes(t) && actor !== state.activeSeat) return `It is Player ${state.activeSeat}'s turn.`
+  if (t === 'drawEpic' && actor !== action.seat) return 'You can only draw for your own seat.'
+  if (state.playMode === 'online') {
+    switch (action.type) {
+      case 'joinSeat':
+      case 'setReady':
+      case 'setFaction':
+      case 'assignTeam':
+      case 'clearTeam':
+        if (action.seat !== actor) return 'You can only change your own seat.'
+        break
+      case 'setPlayMode':
+      case 'startMatch':
+      case 'quickStart':
+        if (actor !== 'A') return 'Only the host can do that.'
+        break
+    }
+  }
+  return null
 }
 
 function handle(tx: Tx, action: MatchAction): HandlerResult {
@@ -155,6 +214,8 @@ function opposingFaction(f: Faction | null): Faction | null {
 }
 
 function joinSeat(tx: Tx, seat: SeatId, uid: string, name: string): HandlerResult {
+  const current = tx.s.players[seat].uid
+  if (tx.s.playMode === 'online' && current && current !== uid) return `Seat ${seat} is taken.`
   tx.s.players[seat] = {
     uid,
     name,

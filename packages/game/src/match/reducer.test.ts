@@ -44,7 +44,8 @@ function deepFreeze<T>(value: T): T {
 
 function makeCtx(overrides: Partial<MatchContext> = {}): MatchContext {
   let t = 1000
-  return { rng: mulberry32(42), now: () => t++, actor: 'A', ...overrides }
+  // Local hotseat by default: no actor restrictions.
+  return { rng: mulberry32(42), now: () => t++, actor: null, ...overrides }
 }
 
 /** Apply with a deep-frozen input so any mutation of the input throws. */
@@ -473,5 +474,49 @@ describe('moving to an unreachable square', () => {
     const res = apply(playing(), { type: 'moveUnit', unitId: EAGLE, x: 1, y: 0 })
     expect(res.ok).toBe(false)
     expect(res.state.activation).toBeNull()
+  })
+})
+
+describe('action guards', () => {
+  const online = (s: MatchState): MatchState => ({ ...s, playMode: 'online' })
+
+  it('only the active seat may take turn actions when the actor is known', () => {
+    const s = online(playing())
+    const asB = makeCtx({ actor: 'B' })
+    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 }, asB)).toMatchObject({ ok: false, error: "It is Player A's turn." })
+    expect(apply(s, { type: 'endActivation', unitId: EAGLE }, asB).ok).toBe(false)
+    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 }, makeCtx({ actor: 'A' })).ok).toBe(true)
+  })
+
+  it('local hotseat works with a null actor or the active seat', () => {
+    let s = ok(playing(), { type: 'endActivation', unitId: EAGLE }, makeCtx({ actor: null }))
+    expect(s.activeSeat).toBe('B')
+    s = ok(s, { type: 'moveUnit', unitId: WOLFFE, x: 20, y: 20 }, makeCtx({ actor: 'B' }))
+    expect(unit(s, WOLFFE).pos).toMatchObject({ x: 20, y: 20 })
+  })
+
+  it('online players may only edit their own lobby seat; the host controls the room', () => {
+    const s = ok(lobby(), { type: 'setPlayMode', playMode: 'online' })
+    expect(apply(s, { type: 'assignTeam', seat: 'B', list: sampleLists().B }, makeCtx({ actor: 'A' })).ok).toBe(false)
+    expect(apply(s, { type: 'assignTeam', seat: 'A', list: sampleLists().A }, makeCtx({ actor: 'A' })).ok).toBe(true)
+    expect(apply(s, { type: 'setReady', seat: 'A', ready: true }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    expect(apply(s, { type: 'setPlayMode', playMode: 'local' }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    expect(apply(s, { type: 'startMatch' }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    const joined = ok(s, { type: 'joinSeat', seat: 'B', uid: 'u-b', name: 'Bob' }, makeCtx({ actor: 'B' }))
+    expect(apply(joined, { type: 'joinSeat', seat: 'B', uid: 'u-c', name: 'Carol' }, makeCtx({ actor: 'B' })).ok).toBe(false)
+  })
+
+  it('checks match status for lobby, setup and play actions', () => {
+    expect(apply(inSetup(), { type: 'startMatch' }).ok).toBe(false)
+    expect(apply(inSetup(), { type: 'assignTeam', seat: 'A', list: sampleLists().A }).ok).toBe(false)
+    expect(apply(playing(), { type: 'confirmSetup' }).ok).toBe(false)
+    expect(apply(inSetup(), { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 }).ok).toBe(false)
+    expect(apply(inSetup(), { type: 'adjustStat', unitId: EAGLE, stat: 'hp', delta: -1 }).ok).toBe(false)
+    expect(apply(lobby(), { type: 'drawEpic', seat: 'A' }).ok).toBe(false)
+  })
+
+  it('players can only draw Epic Cards for their own seat', () => {
+    expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'A' })).ok).toBe(false)
+    expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'B' })).ok).toBe(true)
   })
 })

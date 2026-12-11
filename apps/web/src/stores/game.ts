@@ -55,7 +55,8 @@ export const useGameStore = defineStore('game', () => {
     const result = applyAction(toRaw(game.value), action, {
       rng: Math.random,
       now: Date.now,
-      actor: mySeat.value,
+      // Local hotseat: one device plays both seats, so no actor restrictions apply.
+      actor: game.value.playMode === 'local' ? null : mySeat.value,
     })
     // Rejected actions may still carry feedback log entries, so adopt the state either way.
     game.value = result.state
