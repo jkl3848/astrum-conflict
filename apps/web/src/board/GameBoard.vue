@@ -7,12 +7,14 @@ import BoardControls from './BoardControls.vue'
 import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
 import ActionToasts from '../ui/ActionToasts.vue'
+import ObjectiveToken from './ObjectiveToken.vue'
 import { getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
 const store = useGameStore()
 const units = computed(() => store.game?.units ?? [])
 const buildings = computed(() => store.game?.buildings ?? [])
+const objectives = computed(() => store.game?.objectives ?? [])
 const reachable = computed(() => store.reachCells)
 const selectedUnit = computed(() => store.selectedUnit)
 const setup = computed(() => store.game?.status === 'setup')
@@ -26,6 +28,7 @@ const hint = computed(() => {
       : 'Click a building to select it, then click empty board to place it'
   }
   if (g.status !== 'playing') return `${MAP_SIZE}×${MAP_SIZE}`
+  if (store.targetingAbility) return `${store.targetingAbility.name} · Click a gold-ringed unit to target it`
   const seatName = g.players[g.activeSeat].name || `Player ${g.activeSeat}`
   if (store.activatingUnitId) {
     const acting = g.units.find((u) => u.id === store.activatingUnitId)
@@ -101,11 +104,13 @@ const camPos: [number, number, number] = [
         :selected="b.id === store.selectedBuildingId"
         @select="onBuilding(b.id)"
       />
+      <ObjectiveToken v-for="o in objectives" :key="o.id" :x="o.x" :y="o.y" />
       <UnitStandee
         v-for="u in units"
         :key="u.id"
         :unit="u"
         :selected="u.id === store.selectedUnitId"
+        :target="store.targetStateFor(u.id)"
         @select="store.selectUnit(u.id)"
       />
     </TresCanvas>

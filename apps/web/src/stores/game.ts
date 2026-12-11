@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref, toRaw } from 'vue'
 import {
+  abilityNeedsTarget,
+  abilityTargets,
   applyAction,
   canActWith as canActWithSel,
   canEditSeat as canEditSeatSel,
@@ -11,7 +13,9 @@ import {
   findUnit,
   firstReadyUnit,
   generateRoomCode,
+  pendingRoll as pendingRollSel,
   reachCellsFor,
+  unitAbilities,
   type Ability,
   type ApplyResult,
   type Faction,
@@ -35,7 +39,8 @@ import { httpsCallable } from 'firebase/functions'
 export type GameStatus = MatchStatus
 export type Seat = MatchPlayer
 export type LocalGame = MatchState
-export type { DiceRollView, EpicZone, ReachCell } from '@astrum/game'
+export type { DiceRollView, EpicZone, ReachCell, TargetOption } from '@astrum/game'
+export type TargetState = 'valid' | 'invalid' | null
 
 export const useGameStore = defineStore('game', () => {
   const game = ref<LocalGame | null>(null)
@@ -48,6 +53,21 @@ export const useGameStore = defineStore('game', () => {
   const activatingUnitId = computed(() => game.value?.activation?.unitId ?? null)
   const reachCells = computed(() => (game.value ? reachCellsFor(game.value, selectedUnitId.value) : []))
   const reachableKeys = computed(() => new Set(reachCells.value.map((c) => c.key)))
+  /** Attack/heal ability waiting for the player to pick a target (selected unit's). */
+  const targetingAbilityId = ref<string | null>(null)
+  const targetingAbility = computed(() => {
+    const u = selectedUnit.value
+    if (!u || !targetingAbilityId.value) return null
+    return unitAbilities(u).find((a) => a.id === targetingAbilityId.value) ?? null
+  })
+  const targetOptions = computed(() =>
+    game.value && targetingAbilityId.value
+      ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
+      : [],
+  )
+  /** Last rejected target choice, shown next to the target list. */
+  const targetError = ref<string | null>(null)
+  const pendingRoll = computed(() => (game.value ? pendingRollSel(game.value) : null))
 
   /** Run an action through the rules engine and adopt the resulting state. */
   function dispatch(action: MatchAction): ApplyResult | null {
@@ -55,7 +75,8 @@ export const useGameStore = defineStore('game', () => {
     const result = applyAction(toRaw(game.value), action, {
       rng: Math.random,
       now: Date.now,
-      actor: mySeat.value,
+      // Local hotseat: one device plays both seats, so no actor restrictions apply.
+      actor: game.value.playMode === 'local' ? null : mySeat.value,
     })
     // Rejected actions may still carry feedback log entries, so adopt the state either way.
     game.value = result.state
@@ -77,7 +98,11 @@ export const useGameStore = defineStore('game', () => {
         selectedUnitId.value = e.targetUnitId
         break
       case 'activationEnded':
+        cancelTargeting()
         selectedUnitId.value = firstReadyUnit(state, e.nextSeat)?.id ?? null
+        break
+      case 'matchFinished':
+        cancelTargeting()
         break
     }
   }
@@ -200,22 +225,88 @@ export const useGameStore = defineStore('game', () => {
   // --- play ------------------------------------------------------------------------
 
   function selectUnit(id: string) {
+    // While choosing a target, clicking another unit (board or list) targets it.
+    if (targetingAbilityId.value && id !== selectedUnitId.value) {
+      chooseTarget(id)
+      return
+    }
+    if (id !== selectedUnitId.value) cancelTargeting()
     selectedUnitId.value = id
     selectedBuildingId.value = null
   }
 
+  function cancelTargeting() {
+    targetingAbilityId.value = null
+    targetError.value = null
+  }
+
+  /** Apply a roll still open for rerolls before the acting player does something else. */
+  function resolvePendingRoll() {
+    if (pendingRoll.value) dispatch({ type: 'resolveRoll' })
+  }
+
   function moveSelectedTo(x: number, y: number) {
     if (!selectedUnitId.value) return
+    // Clicks on units also reach the grid; only legal destinations do anything.
+    if (!reachableKeys.value.has(`${x},${y}`)) return
+    cancelTargeting()
+    resolvePendingRoll()
     dispatch({ type: 'moveUnit', unitId: selectedUnitId.value, x, y })
   }
 
+  /** Attack/heal abilities enter targeting mode; others are used right away. */
   function useAbility(ability: Ability) {
     if (!selectedUnitId.value) return
+    if (abilityNeedsTarget(ability)) {
+      const same = targetingAbilityId.value === ability.id
+      cancelTargeting()
+      if (!same) targetingAbilityId.value = ability.id
+      return
+    }
+    cancelTargeting()
+    resolvePendingRoll()
     dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id })
+  }
+
+  function chooseTarget(targetUnitId: string) {
+    const abilityId = targetingAbilityId.value
+    if (!abilityId || !selectedUnitId.value) return
+    const option = targetOptions.value.find((o) => o.unitId === targetUnitId)
+    if (option?.reason) {
+      targetError.value = option.reason
+      return
+    }
+    resolvePendingRoll()
+    const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetUnitId })
+    if (res?.ok) cancelTargeting()
+    else targetError.value = res?.error ?? null
+  }
+
+  function targetStateFor(unitId: string): TargetState {
+    if (!targetingAbilityId.value) return null
+    const option = targetOptions.value.find((o) => o.unitId === unitId)
+    if (!option) return null
+    return option.reason ? 'invalid' : 'valid'
+  }
+
+  function rerollDice(indices: number[]) {
+    dispatch({ type: 'rerollDice', indices })
+  }
+
+  function applyRoll() {
+    dispatch({ type: 'resolveRoll' })
+  }
+
+  function defend() {
+    if (!selectedUnitId.value) return
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'defend', unitId: selectedUnitId.value })
   }
 
   function rollAttack(abilityDice: number, modifier = 0) {
     if (!selectedUnitId.value) return
+    resolvePendingRoll()
     dispatch({ type: 'rollAttack', unitId: selectedUnitId.value, dice: abilityDice, modifier })
   }
 
@@ -224,10 +315,13 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function endActivation() {
+    cancelTargeting()
+    resolvePendingRoll()
     dispatch({ type: 'endActivation', unitId: selectedUnitId.value })
   }
 
   function playEpic(cardId: string) {
+    resolvePendingRoll()
     dispatch({ type: 'playEpic', cardId, targetUnitId: selectedUnitId.value })
   }
 
@@ -251,6 +345,17 @@ export const useGameStore = defineStore('game', () => {
     activatingUnitId,
     reachableKeys,
     reachCells,
+    targetingAbilityId,
+    targetingAbility,
+    targetOptions,
+    targetError,
+    pendingRoll,
+    cancelTargeting,
+    chooseTarget,
+    targetStateFor,
+    rerollDice,
+    applyRoll,
+    defend,
     canActWith,
     canSeeEpicHand,
     canPlayEpicNow,

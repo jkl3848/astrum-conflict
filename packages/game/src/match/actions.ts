@@ -1,6 +1,6 @@
 import type { Faction, StatusId, TeamList } from '../types.js'
 import type { SeatId } from './board.js'
-import type { DiceRollView, PlayMode } from './state.js'
+import type { DiceRollView, MatchEndReason, MatchWinner, PlayMode } from './state.js'
 
 /** Every state transition the match supports. All payloads are JSON-serializable. */
 export type MatchAction =
@@ -20,7 +20,17 @@ export type MatchAction =
   | { type: 'confirmSetup' }
   // Play
   | { type: 'moveUnit'; unitId: string; x: number; y: number }
-  | { type: 'useAbility'; unitId: string; abilityId: string }
+  /**
+   * Attack and heal abilities that roll dice need `targetUnitId` (range, Line of Sight and
+   * Stealth are checked). Abilities with no dice, or `special` abilities, ignore it.
+   */
+  | { type: 'useAbility'; unitId: string; abilityId: string; targetUnitId?: string | null }
+  /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
+  | { type: 'rerollDice'; indices: number[] }
+  /** Apply the pending roll's damage/healing to its target. */
+  | { type: 'resolveRoll' }
+  /** Defensive Action: spend defendEnergyCost to gain 1 Shield; ends the activation. */
+  | { type: 'defend'; unitId: string }
   /** Generic roll with no energy cost (the "basic roll" button). */
   | { type: 'rollAttack'; unitId: string; dice: number; modifier?: number }
   /** `unitId` is the selected unit, used if no unit has begun activating yet. */
@@ -40,7 +50,21 @@ export type MatchEvent =
   | { type: 'activationBegan'; unitId: string }
   | { type: 'activationEnded'; unitId: string; nextSeat: SeatId; newRound: boolean }
   | { type: 'diceRolled'; unitId: string; roll: DiceRollView }
+  | { type: 'diceRerolled'; unitId: string; indices: number[]; roll: DiceRollView }
+  | { type: 'unitDamaged'; unitId: string; sourceUnitId: string | null; damage: number; hp: number; cause: 'attack' | 'bleed' }
+  | { type: 'unitHealed'; unitId: string; sourceUnitId: string; amount: number; hp: number }
+  | { type: 'unitDefended'; unitId: string }
+  /** `points` is 0 if this unit's value was already scored (it was Downed before). */
   | { type: 'unitDowned'; unitId: string; scoringSeat: SeatId; points: number }
+  | {
+      type: 'recoveryResolved'
+      round: number
+      bleed: { unitId: string; damage: number; downed: boolean }[]
+      /** Objective tokens gained this Refresh Phase. */
+      objectiveTokens: Record<SeatId, number>
+    }
+  | { type: 'roundStarted'; round: number; startingSeat: SeatId }
+  | { type: 'matchFinished'; winner: MatchWinner; reason: MatchEndReason; scores: Record<SeatId, number> }
   | { type: 'epicDrawn'; seat: SeatId; cardId: string }
   | { type: 'epicPlayed'; seat: SeatId; cardId: string; targetUnitId: string }
   | { type: 'matchStarted' }

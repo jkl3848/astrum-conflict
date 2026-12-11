@@ -55,12 +55,38 @@ describe('recovery', () => {
   })
 
   it('applies bleed then refreshes', () => {
-    const bled = applyBleedDamage([base({ statuses: { bleed: 2, shield: 1 } })])
+    const { units: bled, results } = applyBleedDamage([base({ statuses: { bleed: 2, shield: 1 } })])
     expect(bled[0].hp).toBe(3)
-    const refreshed = refreshPhase(bled)
+    expect(results).toEqual([{ unitId: 'u1', damage: 2, hp: 3, downed: false }])
+    const refreshed = refreshPhase(bled, { constants: { freeMovement: 3 } })
     expect(refreshed[0].energy).toBe(5)
     expect(refreshed[0].activated).toBe(false)
+    expect(refreshed[0].exhausted).toEqual([])
+    expect(refreshed[0].freeMoveRemaining).toBe(3)
     expect(refreshed[0].statuses.bleed).toBe(1)
     expect(refreshed[0].statuses.shield).toBe(1)
+  })
+
+  it('bleed can down a unit; immune units take none', () => {
+    const { units, results } = applyBleedDamage(
+      [base({ hp: 1, statuses: { bleed: 1 } }), base({ id: 'u2', statuses: { bleed: 1 } })],
+      (u) => u.id === 'u2',
+    )
+    expect(units[0]).toMatchObject({ hp: 0, downed: true })
+    expect(units[1].hp).toBe(5)
+    expect(results).toEqual([{ unitId: 'u1', damage: 1, hp: 0, downed: true }])
+  })
+
+  it('stunned units recover with 0 energy and lose the stun; shield persists', () => {
+    const [u] = refreshPhase([base({ statuses: { stunned: 1, shield: 1, stealth: 1 } })], {
+      constants: { freeMovement: 2 },
+      statusDefs: [
+        { id: 'stunned', name: 'Stunned', short: '', removedOnRefresh: true },
+        { id: 'stealth', name: 'Stealth', short: '', removedOnRefresh: true },
+        { id: 'shield', name: 'Shield', short: '', removedOnRefresh: false },
+      ],
+    })
+    expect(u.energy).toBe(0)
+    expect(u.statuses).toEqual({ shield: 1 })
   })
 })

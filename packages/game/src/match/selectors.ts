@@ -1,7 +1,8 @@
 import { gameConstants, getCharacter } from '../content/bundle.js'
-import { reachableSquares, type BoardBlockers } from '../engine/distance.js'
-import type { UnitState } from '../types.js'
-import { cellKey, MAP_SIZE, type SeatId } from './board.js'
+import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/distance.js'
+import type { Ability, UnitState } from '../types.js'
+import { buildingWallKeys, cellKey, MAP_SIZE, type SeatId } from './board.js'
+import { abilityNeedsTarget, formatRange, rangeBetween, unitAbilities, unitTraits } from './rules.js'
 import type { MatchState } from './state.js'
 
 export interface ReachCell {
@@ -50,7 +51,9 @@ export function moveAnchor(state: MatchState, unit: UnitState): MoveAnchor {
       energy: Math.max(0, act.energyBudget - act.abilityEnergySpent),
     }
   }
-  return { x: unit.pos.x, y: unit.pos.y, free: unit.freeMoveRemaining, energy: unit.energy }
+  // Slow: cannot take free movement.
+  const free = unit.statuses.slow ? 0 : unit.freeMoveRemaining
+  return { x: unit.pos.x, y: unit.pos.y, free, energy: unit.energy }
 }
 
 export function emptyBlockers(): BoardBlockers {
@@ -59,15 +62,25 @@ export function emptyBlockers(): BoardBlockers {
     enemy: new Set<string>(),
     ally: new Set<string>(),
     terrain: new Set<string>(),
-    buildingWall: new Set<string>(),
-    entrance: new Set<string>(),
+    walls: new Set<string>(),
     elevation: new Map<string, number>(),
   }
 }
 
-/** Movement blockers as seen by `unit`: other standing units are allies or enemies. */
+/** Wall segments of every building on the board. */
+export function boardWalls(state: Pick<MatchState, 'buildings'>): Set<string> {
+  const walls = new Set<string>()
+  for (const b of state.buildings) for (const k of buildingWallKeys(b)) walls.add(k)
+  return walls
+}
+
+/**
+ * Movement / Line of Sight blockers as seen by `unit`: building walls, and other standing
+ * units as allies or enemies. (Downed units' tokens stay on the board but do not block.)
+ */
 export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
   const blockers = emptyBlockers()
+  blockers.walls = boardWalls(state)
   for (const other of state.units) {
     if (other.downed || other.id === unit.id) continue
     const k = cellKey(other.pos.x, other.pos.y)
@@ -81,8 +94,7 @@ export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
 export function reachableFor(state: MatchState, unitId: string | null | undefined): Map<string, number> {
   const u = findUnit(state, unitId)
   if (!u || !canActWith(state, u)) return new Map<string, number>()
-  const character = getCharacter(u.characterId)
-  const hasFlight = Boolean(character?.keywords.some((k) => k.toLowerCase() === 'flight'))
+  const hasFlight = unitTraits(u).flight
   const origin = moveAnchor(state, u)
   return reachableSquares({
     from: origin,
@@ -142,4 +154,55 @@ export function hasReadyUnit(state: MatchState, seat: SeatId): boolean {
 /** First unit of `seat` that can still activate this round (for auto-selection). */
 export function firstReadyUnit(state: MatchState, seat: SeatId): UnitState | null {
   return state.units.find((x) => x.seat === seat && !x.activated && !x.downed) ?? null
+}
+
+/**
+ * Why `attacker` cannot declare `target` for `ability`, or null if it can (rules
+ * 11-combat "Target" and "Line of Sight", 16-status-effects Stealth).
+ */
+export function targetingError(
+  state: MatchState,
+  attacker: UnitState,
+  ability: Ability,
+  target: UnitState | null | undefined,
+): string | null {
+  if (!target) return 'Choose a target.'
+  const name = getCharacter(target.characterId)?.name ?? target.characterId
+  if (target.downed) return `${name} is Downed.`
+  if (target.id === attacker.id) return 'A unit cannot target itself.'
+  const isHeal = ability.kind === 'heal'
+  if (!isHeal && target.statuses.stealth) return `${name} has Stealth and cannot be targeted by attacks.`
+  if (ability.kind === 'melee' && (attacker.pos.elev ?? 0) !== (target.pos.elev ?? 0)) {
+    return 'Melee attacks cannot target units on a different elevation.'
+  }
+  const range = rangeBetween(attacker.pos, target.pos)
+  if (range < ability.range.min || range > ability.range.max) {
+    return `${name} is out of range (range ${range}; ${ability.name} reaches ${formatRange(ability)}).`
+  }
+  if (target.seat !== attacker.seat && !hasLineOfSight(attacker.pos, target.pos, blockersFor(state, attacker))) {
+    return `No line of sight to ${name}.`
+  }
+  return null
+}
+
+export interface TargetOption {
+  unitId: string
+  /** Null when the unit is a legal target; otherwise the reason it is not. */
+  reason: string | null
+}
+
+/** Every other standing unit, with whether `unitId` can target it with `abilityId` now. */
+export function abilityTargets(state: MatchState, unitId: string | null | undefined, abilityId: string): TargetOption[] {
+  const u = findUnit(state, unitId)
+  if (!u) return []
+  const ability = unitAbilities(u).find((a) => a.id === abilityId)
+  if (!ability || !abilityNeedsTarget(ability)) return []
+  return state.units
+    .filter((t) => t.id !== u.id && !t.downed)
+    .map((t) => ({ unitId: t.id, reason: targetingError(state, u, ability, t) }))
+}
+
+/** A rolled attack/heal waiting for rerolls or resolution. */
+export function pendingRoll(state: MatchState) {
+  return state.lastRoll?.pending ? state.lastRoll : null
 }

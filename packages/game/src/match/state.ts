@@ -24,7 +24,34 @@ export interface DiceRollView {
   damage: number
   crits: number[]
   kind: AttackKind | 'generic'
+  /** Rolling unit (absent on rolls made before targeting existed). */
+  unitId?: string
+  abilityId?: string
+  /** Declared target; damage/healing is applied to it when the roll resolves. */
+  targetUnitId?: string | null
+  /** Target's Defense for this attack (including a spent Shield). */
+  defense?: number
+  /** Target's Armor, subtracted from hits. */
+  armor?: number
+  /**
+   * True while the attacker may still reroll dice (rules 11-combat "Reroll"); the result is
+   * applied by `resolveRoll`. False/absent once resolved or for untargeted rolls.
+   */
+  pending?: boolean
+  /** Dice rerolled so far for this roll. */
+  rerolls?: number
 }
+
+/** An objective token on the board (Control Point: the center square of a building). */
+export interface ObjectiveMarker {
+  id: string
+  buildingId: string
+  x: number
+  y: number
+}
+
+export type MatchWinner = SeatId | 'draw'
+export type MatchEndReason = 'rounds' | 'wipeout'
 
 export interface EpicZone {
   deck: string[]
@@ -75,6 +102,13 @@ export interface MatchState {
   lastRoll: DiceRollView | null
   /** In-progress activation, or null between activations. */
   activation: ActivationState | null
+  /** Scenario objective tokens on the board, placed when setup is confirmed. */
+  objectives: ObjectiveMarker[]
+  /** Objective tokens each seat has earned (each worth the scenario's objectivePoints). */
+  objectiveTokens: Record<SeatId, number>
+  /** Set when status becomes 'finished'. */
+  winner: MatchWinner | null
+  endReason: MatchEndReason | null
 }
 
 export function emptyEpicZone(): EpicZone {
@@ -116,6 +150,10 @@ export function createMatchState(opts: CreateMatchOptions): MatchState {
     logSeq: 1,
     lastRoll: null,
     activation: null,
+    objectives: [],
+    objectiveTokens: { A: 0, B: 0 },
+    winner: null,
+    endReason: null,
   }
   if (opts.playMode === 'online') {
     state.playMode = 'online'

@@ -5,6 +5,8 @@ import { useGameStore } from '../stores/game'
 import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
 import { closeKeywordTips } from '../lib/keywordTips'
+import TargetPicker from './TargetPicker.vue'
+import { abilityNeedsTarget, formatRange, gameConstants } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
@@ -29,6 +31,11 @@ function formula(ab: Ability) {
 
 function rollLabel(ab: Ability) {
   if (ab.dice <= 0) return `Use · spend ${ab.energy} EN`
+  if (abilityNeedsTarget(ab)) {
+    return store.targetingAbilityId === ab.id
+      ? 'Choosing target… (click to cancel)'
+      : `Target & roll ${formula(ab)} · spend ${ab.energy} EN`
+  }
   return `Roll ${formula(ab)} · spend ${ab.energy} EN`
 }
 
@@ -93,19 +100,23 @@ function useAbility(ab: Ability) {
 
       <div>
         <h3 class="comic-title text-sm text-[var(--color-banner)]">Abilities</h3>
+        <TargetPicker v-if="myTurn" class="mt-2" />
         <button
           v-for="ab in (derived?.abilities ?? character.abilities)"
           :key="ab.id"
           type="button"
           class="mt-2 w-full border-2 border-black px-2 py-2 text-left text-black"
-          :class="canAfford(ab) ? 'bg-[rgba(232,184,74,0.92)]' : 'bg-[rgba(232,184,74,0.45)]'"
+          :class="[
+            canAfford(ab) ? 'bg-[rgba(232,184,74,0.92)]' : 'bg-[rgba(232,184,74,0.45)]',
+            store.targetingAbilityId === ab.id ? 'ring-2 ring-[var(--color-teal)]' : '',
+          ]"
           :disabled="store.game?.status !== 'playing' || unit.downed"
           @click="useAbility(ab)"
         >
           <div class="flex flex-wrap items-center justify-between gap-1 font-bold uppercase text-sm">
             <span>{{ ab.name }}</span>
             <span class="text-xs">
-              {{ ab.kind }} · {{ formula(ab) }} · R{{ ab.range.min }}–{{ ab.range.max }}
+              {{ ab.kind }} · {{ formula(ab) }} · R{{ formatRange(ab) }}
             </span>
           </div>
           <p v-if="ab.text" class="mt-1 text-xs font-normal normal-case leading-snug">
@@ -116,6 +127,17 @@ function useAbility(ab: Ability) {
           </div>
         </button>
       </div>
+
+      <button
+        v-if="myTurn"
+        type="button"
+        class="w-full border-2 border-black bg-[rgba(125,203,196,0.85)] px-2 py-1 text-left text-xs font-bold uppercase text-black"
+        :disabled="unit.energy < gameConstants.defendEnergyCost || Boolean(unit.statuses.shield)"
+        title="Defensive Action: gain 1 Shield (max 1). Ends this unit's turn."
+        @click="store.defend()"
+      >
+        Defend · spend {{ gameConstants.defendEnergyCost }} EN · +1 Shield, ends turn
+      </button>
 
       <div v-if="upgrades.length">
         <h3 class="comic-title text-sm text-[var(--color-teal)]">Upgrades</h3>
