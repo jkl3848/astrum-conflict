@@ -6,6 +6,7 @@ import BoardGrid from './BoardGrid.vue'
 import BoardControls from './BoardControls.vue'
 import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
+import ActionToasts from '../ui/ActionToasts.vue'
 import { getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
@@ -108,6 +109,7 @@ const camPos: [number, number, number] = [
         @select="store.selectUnit(u.id)"
       />
     </TresCanvas>
+    <ActionToasts />
     <p class="pointer-events-none absolute bottom-2 left-3 right-3 rounded bg-black/70 px-2 py-1 text-[11px] uppercase tracking-wide text-white/90">
       {{ hint }}
       <span class="mt-0.5 block normal-case tracking-normal text-white/70">
