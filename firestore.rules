@@ -37,6 +37,8 @@ service cloud.firestore {
     }
 
     match /games/{gameId} {
+      // Public match state (PublicMatchState + version/timestamps), written
+      // only by the createGame / joinGame / dispatch callables.
       // Only the two seated players can read a game. Non-players never need
       // the doc: joining is the joinGame callable (Admin SDK) which takes the
       // code and returns the gameId; once seated, the joiner can read it.
@@ -44,27 +46,9 @@ service cloud.firestore {
       allow read: if isSignedIn() && holdsSeat(resource.data.players);
       allow write: if false;
 
-      match /units/{unitId} {
-        allow read: if isGamePlayer(gameId);
-        allow write: if false;
-      }
-
-      match /board/{docId} {
-        allow read: if isGamePlayer(gameId);
-        allow write: if false;
-      }
-
-      // Server-recorded dice rolls (rollDice). Faces are public to both
-      // players; only the server writes them so rerolls can't be forged.
-      match /rolls/{rollId} {
-        allow read: if isGamePlayer(gameId);
-        allow write: if false;
-      }
-
       match /log/{logId} {
         allow read: if isGamePlayer(gameId);
-        // Clients may only post their own chat messages; everything else in
-        // the log (rolls, draws) is written by the server.
+        // Chat only. The game log itself is part of the match state on the game doc.
         allow create: if isGamePlayer(gameId)
           && request.resource.data.keys().hasOnly(['type', 'uid', 'text', 'at'])
           && request.resource.data.keys().hasAll(['type', 'uid', 'text', 'at'])
@@ -77,7 +61,8 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Per-player hidden state: epic deck, hand, lastRollId.
+      // Per-player hidden state written by the dispatch callable: the seat's
+      // Epic deck order, hand and list Epic ids. The game doc only has counts.
       match /private/{uid} {
         allow read: if isOwner(uid);
         allow write: if false;

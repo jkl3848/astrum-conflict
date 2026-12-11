@@ -49,12 +49,9 @@ beforeEach(async () => {
     const db = ctx.firestore()
     await setDoc(doc(db, 'games/lobby1'), { code: 'ABCDEF', status: 'lobby', players: players(null), scores: { A: 0, B: 0 } })
     await setDoc(doc(db, 'games/g1'), { code: 'GHJKLM', status: 'playing', players: players(GUEST), scores: { A: 0, B: 0 } })
-    await setDoc(doc(db, 'games/g1/units/u1'), { hp: 5 })
-    await setDoc(doc(db, 'games/g1/board/main'), { buildings: [] })
-    await setDoc(doc(db, 'games/g1/rolls/r1'), { uid: HOST, faces: [1, 2, 3] })
     await setDoc(doc(db, 'games/g1/log/l1'), { type: 'roll', uid: HOST })
-    await setDoc(doc(db, `games/g1/private/${HOST}`), { epicDeck: ['e1'], hand: [], lastRollId: 'r1' })
-    await setDoc(doc(db, `games/g1/private/${GUEST}`), { epicDeck: ['e2'], hand: [] })
+    await setDoc(doc(db, `games/g1/private/${HOST}`), { seat: 'A', deck: ['e1'], hand: [], listEpicIds: ['e1'], version: 3 })
+    await setDoc(doc(db, `games/g1/private/${GUEST}`), { seat: 'B', deck: ['e2'], hand: [], listEpicIds: ['e2'], version: 3 })
     await setDoc(doc(db, 'codes/GHJKLM'), { gameId: 'g1' })
     await setDoc(doc(db, 'lists/list1'), { ownerUid: HOST, name: 'Heroes' })
   })
@@ -102,7 +99,7 @@ describe('games/{gameId}', () => {
 })
 
 describe('game subcollections', () => {
-  for (const path of ['units/u1', 'board/main', 'rolls/r1', 'log/l1']) {
+  for (const path of ['log/l1']) {
     it(`${path}: seated players read, strangers do not, nobody writes`, async () => {
       await assertSucceeds(getDoc(doc(as(HOST), `games/g1/${path}`)))
       await assertSucceeds(getDoc(doc(as(GUEST), `games/g1/${path}`)))
@@ -113,9 +110,11 @@ describe('game subcollections', () => {
     })
   }
 
-  it('players cannot forge rolls', async () => {
-    await assertFails(setDoc(doc(as(HOST), 'games/g1/rolls/fake'), { uid: HOST, faces: [6, 6, 6] }))
-    await assertFails(updateDoc(doc(as(HOST), 'games/g1/rolls/r1'), { faces: [6, 6, 6] }))
+  it('removed subcollections (units, board, rolls) are not readable or writable', async () => {
+    for (const path of ['units/u1', 'board/main', 'rolls/r1']) {
+      await assertFails(getDoc(doc(as(HOST), `games/g1/${path}`)))
+      await assertFails(setDoc(doc(as(HOST), `games/g1/${path}`), { faces: [6, 6, 6] }))
+    }
   })
 })
 
@@ -157,6 +156,12 @@ describe('games/{gameId}/private/{uid}', () => {
     await assertSucceeds(getDoc(doc(as(HOST), `games/g1/private/${HOST}`)))
     await assertFails(getDoc(doc(as(GUEST), `games/g1/private/${HOST}`)))
     await assertFails(getDoc(doc(as(STRANGER), `games/g1/private/${HOST}`)))
+  })
+
+  it('the opponent cannot read or list private docs', async () => {
+    await assertFails(getDoc(doc(as(HOST), `games/g1/private/${GUEST}`)))
+    await assertFails(getDocs(collection(as(HOST), 'games/g1/private')))
+    await assertSucceeds(getDoc(doc(as(GUEST), `games/g1/private/${GUEST}`)))
   })
 
   it('nobody can write private docs', async () => {
