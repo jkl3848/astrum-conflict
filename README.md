@@ -56,6 +56,10 @@ firebase use astrum-conflict
 npm run deploy
 ```
 
+App Check on Cloud Functions is opt-in so emulators keep working: create `functions/.env.astrum-conflict` containing `ENFORCE_APP_CHECK=true` before deploying (ignored under the emulator).
+
+Security rules tests: `npm run test:rules` (needs Java for the emulators); see `scripts/firestore.rules.test.md`.
+
 Offline play works without these steps (`npm run dev` → Create Game → Quick Setup).
 
 ### Art (private)
