@@ -11,6 +11,8 @@ import type { MatchAction, MatchActionType } from './actions.js'
 
 const MAX_ID = 64
 const id = z.string().min(1).max(MAX_ID)
+/** Optional field: the callable wire format turns `undefined` into `null`, so accept both. */
+const optional = <T extends z.ZodTypeAny>(t: T) => t.nullish().transform((v) => v ?? undefined)
 const seat = z.enum(['A', 'B'])
 const faction = z.enum(['heroes', 'villains'])
 const coord = z.number().int().min(-1000).max(1000)
@@ -27,7 +29,7 @@ export const teamListSchema = z.object({
     .min(1)
     .max(MAX_LIST_UNITS),
   epicIds: z.array(id).max(gameConstants.epicDeckSize),
-  contentVersion: z.string().max(32).optional(),
+  contentVersion: optional(z.string().max(32)),
 })
 
 const actionSchema = z.discriminatedUnion('type', [
@@ -54,7 +56,7 @@ const actionSchema = z.discriminatedUnion('type', [
     type: z.literal('rollAttack'),
     unitId: id,
     dice: z.number().int().min(1).max(MAX_DICE),
-    modifier: z.number().int().min(-10).max(10).optional(),
+    modifier: optional(z.number().int().min(-10).max(10)),
   }),
   z.object({ type: z.literal('endActivation'), unitId: id.nullish() }),
   z.object({ type: z.literal('playEpic'), cardId: id, targetUnitId: id.nullish() }),

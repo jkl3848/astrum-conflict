@@ -130,7 +130,7 @@ export const useGameStore = defineStore('game', () => {
     const base = predicted ?? toRaw(game.value)
     const result = applyAction(base, action, { rng: Math.random, now: Date.now, actor: mySeat.value })
     if (!result.ok) {
-      actionError.value = result.error
+      showActionError(result.error)
       return result
     }
     actionError.value = null
@@ -146,7 +146,7 @@ export const useGameStore = defineStore('game', () => {
       })
       .catch((err) => {
         if (session !== sessionSeq) return
-        actionError.value = onlineErrorMessage(err)
+        showActionError(onlineErrorMessage(err))
         // The prediction is wrong now; fall back to the server state.
         awaitedVersion = 0
         predicted = null
@@ -157,6 +157,15 @@ export const useGameStore = defineStore('game', () => {
         settlePrediction()
       })
     return result
+  }
+
+  let errorTimer: ReturnType<typeof setTimeout> | null = null
+  function showActionError(message: string) {
+    actionError.value = message
+    if (errorTimer) clearTimeout(errorTimer)
+    errorTimer = setTimeout(() => {
+      if (actionError.value === message) actionError.value = null
+    }, 6000)
   }
 
   /** Drop the prediction once every sent action is reflected in a snapshot. */
@@ -185,6 +194,7 @@ export const useGameStore = defineStore('game', () => {
         onPublic: (snap) => {
           if (session !== sessionSeq) return
           const prevStatus = lastPublic?.state.status
+          const prevSeat = lastPublic?.state.activeSeat
           lastPublic = snap
           serverVersion.value = snap.version
           onlineState.value = 'live'
@@ -193,6 +203,9 @@ export const useGameStore = defineStore('game', () => {
             // Mirror the local reactions for transitions the other player triggered.
             if (snap.state.status === 'setup') reactToEvent({ type: 'matchStarted' }, game.value!)
             if (snap.state.status === 'playing') reactToEvent({ type: 'setupConfirmed' }, game.value!)
+          } else if (snap.state.status === 'playing' && prevSeat && prevSeat !== snap.state.activeSeat) {
+            const nextSeat = snap.state.activeSeat
+            reactToEvent({ type: 'activationEnded', unitId: '', nextSeat, newRound: false }, game.value!)
           }
           settlePrediction()
         },

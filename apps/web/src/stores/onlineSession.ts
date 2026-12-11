@@ -67,7 +67,8 @@ export async function joinOnlineGame(code: string, name: string): Promise<SeatTi
 }
 
 export function sendAction(gameId: string, action: MatchAction, expectedVersion?: number): Promise<DispatchResult> {
-  return call<DispatchResult>('dispatch', { gameId, action, expectedVersion })
+  // JSON round-trip drops undefined fields (and Vue proxies) before they hit the wire.
+  return call<DispatchResult>('dispatch', { gameId, action: JSON.parse(JSON.stringify(action)), expectedVersion })
 }
 
 export interface Listeners {

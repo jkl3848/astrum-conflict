@@ -9,6 +9,10 @@ describe('parseMatchAction', () => {
     expect(parseMatchAction({ type: 'assignTeam', seat: 'A', list: sampleLists().A }).ok).toBe(true)
     expect(parseMatchAction({ type: 'useAbility', unitId: 'u', abilityId: 'a', targetUnitId: null }).ok).toBe(true)
     expect(parseMatchAction({ type: 'endActivation' }).ok).toBe(true)
+    // Callables send undefined optional fields as null.
+    const list = parseMatchAction({ type: 'assignTeam', seat: 'A', list: { ...sampleLists().A, contentVersion: null } })
+    expect(list).toMatchObject({ ok: true, action: { list: { contentVersion: undefined } } })
+    expect(parseMatchAction({ type: 'rollAttack', unitId: 'u', dice: 2, modifier: null })).toEqual({ ok: true, action: { type: 'rollAttack', unitId: 'u', dice: 2, modifier: undefined } })
   })
 
   it('rejects malformed payloads', () => {
