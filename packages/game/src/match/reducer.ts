@@ -286,13 +286,12 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   const sx = clampCell(x)
   const sy = clampCell(y)
   if (sx === u.pos.x && sy === u.pos.y) return 'Unit is already there.'
-  // Note: the activation begins even if the destination turns out to be unreachable
-  // (preserved from the original store behavior).
-  beginActivation(tx, u)
+  // Validate before beginning the activation: an illegal click must not commit the unit.
   const cost = reachableFor(s, u.id).get(cellKey(sx, sy))
   if (cost === undefined || cost < 0) return 'Square is out of reach.'
   const occupant = s.units.find((o) => o.id !== u.id && o.pos.x === sx && o.pos.y === sy && !o.downed)
   if (occupant) return 'Square is occupied.'
+  beginActivation(tx, u)
   const act = s.activation!
   const freeUsed = Math.min(act.freeBudget, cost)
   const energyUsed = Math.max(0, cost - act.freeBudget)

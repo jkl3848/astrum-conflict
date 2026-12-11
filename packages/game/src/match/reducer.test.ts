@@ -458,3 +458,20 @@ describe('purity', () => {
     expect(JSON.parse(JSON.stringify(s))).toEqual(s)
   })
 })
+
+describe('moving to an unreachable square', () => {
+  it('does not begin an activation', () => {
+    const res = apply(playing(), { type: 'moveUnit', unitId: EAGLE, x: 0, y: 20 })
+    expect(res.ok).toBe(false)
+    expect(res.state.activation).toBeNull()
+    expect(res.events).toEqual([])
+    // Another unit can still be chosen afterwards.
+    expect(apply(res.state, { type: 'moveUnit', unitId: JACK, x: 1, y: 2 }).ok).toBe(true)
+  })
+
+  it('does not begin an activation when the square is occupied', () => {
+    const res = apply(playing(), { type: 'moveUnit', unitId: EAGLE, x: 1, y: 0 })
+    expect(res.ok).toBe(false)
+    expect(res.state.activation).toBeNull()
+  })
+})
