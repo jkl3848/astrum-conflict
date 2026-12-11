@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { deriveUnitStats, getCharacter, getUpgrade, type Ability, type UnitState } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
+import { closeKeywordTips } from '../lib/keywordTips'
 
 const props = defineProps<{
   unit: UnitState
@@ -18,6 +19,9 @@ const derived = computed(() =>
   character.value ? deriveUnitStats(character.value, upgrades.value) : null,
 )
 const myTurn = computed(() => store.canActWith(props.unit))
+
+// Don't leave a keyword tooltip floating over a different unit's card.
+watch(() => props.unit.id, closeKeywordTips)
 
 function formula(ab: Ability) {
   return diceFormula(ab.dice, ab.modifier ?? 0)
