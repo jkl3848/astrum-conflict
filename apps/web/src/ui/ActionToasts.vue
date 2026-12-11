@@ -45,18 +45,21 @@ function describeRoll(r: DiceRollView) {
 watch(
   () => store.game?.lastRoll,
   (roll, prev) => {
-    if (!roll || roll === prev) return
+    // Online, every snapshot is a fresh object: compare contents, not identity.
+    if (!roll || roll === prev || (prev && JSON.stringify(roll) === JSON.stringify(prev))) return
     push('roll', `${roll.abilityName} ${roll.formula}`, describeRoll(roll))
   },
 )
 
-// The log is newest-first; announce new "downed" entries.
+// The log is newest-first with increasing numeric ids; announce new "downed" entries.
+// (Tracking the newest id rather than the length also works once the online log is capped.)
 watch(
-  () => store.game?.log.length ?? 0,
-  (len, prevLen) => {
+  () => store.game?.log[0]?.id ?? null,
+  (id, prevId) => {
     const log = store.game?.log
-    if (!log || len <= prevLen) return
-    for (const entry of log.slice(0, len - prevLen).reverse()) {
+    if (!log || !id || !prevId || Number(id) <= Number(prevId)) return
+    const fresh = log.filter((e) => Number(e.id) > Number(prevId))
+    for (const entry of fresh.reverse()) {
       const m = entry.text.match(/^(.+?) downed\.\s*(.*)$/)
       if (m) push('down', `${m[1]} is down!`, m[2] || undefined)
     }
