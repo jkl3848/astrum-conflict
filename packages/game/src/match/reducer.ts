@@ -734,8 +734,8 @@ function endRound(tx: Tx) {
   }
 
   s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses })
-  const gained = scoreObjectives(tx)
   log(tx, 'Units unexhausted, Energy replenished, 1 of each status token removed.')
+  const gained = scoreObjectives(tx)
   tx.events.push({
     type: 'recoveryResolved',
     round,
