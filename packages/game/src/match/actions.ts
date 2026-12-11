@@ -56,6 +56,12 @@ export type MatchEvent =
   | { type: 'unitDefended'; unitId: string }
   /** `points` is 0 if this unit's value was already scored (it was Downed before). */
   | { type: 'unitDowned'; unitId: string; scoringSeat: SeatId; points: number }
+  | {
+      type: 'recoveryResolved'
+      round: number
+      bleed: { unitId: string; damage: number; downed: boolean }[]
+    }
+  | { type: 'roundStarted'; round: number; startingSeat: SeatId }
   | { type: 'epicDrawn'; seat: SeatId; cardId: string }
   | { type: 'epicPlayed'; seat: SeatId; cardId: string; targetUnitId: string }
   | { type: 'matchStarted' }

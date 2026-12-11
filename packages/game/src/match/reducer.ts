@@ -1,5 +1,6 @@
-import { gameConstants, getCharacter, getEpic } from '../content/bundle.js'
+import { allScenarios, allStatuses, gameConstants, getCharacter, getEpic } from '../content/bundle.js'
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
+import { applyBleedDamage, refreshPhase } from '../engine/recovery.js'
 import type { Ability, Faction, StatusId, TeamList, UnitState } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
@@ -332,12 +333,35 @@ function confirmSetup(tx: Tx): HandlerResult {
   if (s.status !== 'setup') return 'Not in setup.'
   if (!s.lists.A || !s.lists.B) return 'Both seats need a team.'
   s.status = 'playing'
-  s.activeSeat = 'A'
+  s.round = 1
+  s.phase = 'action'
+  s.activeSeat = roundStartSeat(s, 1)
   s.epics.A = { deck: epicDeckForList(s.lists.A, tx.ctx.rng), hand: [], discard: [] }
   s.epics.B = { deck: epicDeckForList(s.lists.B, tx.ctx.rng), hand: [], discard: [] }
   s.activation = null
-  log(tx, 'Buildings locked. Player A chooses one unit to activate.')
+  log(tx, `Buildings locked. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
   tx.events.push({ type: 'setupConfirmed' })
+}
+
+function currentScenario(s: MatchState) {
+  return allScenarios.find((sc) => sc.id === s.scenarioId) ?? null
+}
+
+/** The scenario's starting player for round 1 (18-scenarios), defaulting to A. */
+function scenarioStartSeat(s: MatchState): SeatId {
+  const start = currentScenario(s)?.startingPlayer
+  if (start === 'A' || start === 'B') return start
+  if (start === 'heroes' || start === 'villains') {
+    if (s.players.A.faction === start) return 'A'
+    if (s.players.B.faction === start) return 'B'
+  }
+  return 'A'
+}
+
+/** Players alternate who starts each round (07-gameplay-overview). */
+function roundStartSeat(s: MatchState, round: number): SeatId {
+  const first = scenarioStartSeat(s)
+  return round % 2 === 1 ? first : otherSeat(first)
 }
 
 function playerLabel(s: MatchState, seat: SeatId): string {
@@ -653,25 +677,50 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
     tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: next, newRound: false })
     return
   }
-  for (const unit of s.units) {
-    if (unit.downed) continue
-    unit.activated = false
-    unit.energy = unit.maxEnergy
-    unit.freeMoveRemaining = gameConstants.freeMovement
-  }
-  s.round += 1
-  s.phase = 'action'
-  s.activeSeat = other
-  log(tx, `${name} finished. Round ${s.round} — Recovery complete.`)
-  log(tx, `${name} activated. ${playerLabel(s, other)}'s turn — one unit.`)
-  tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: other, newRound: true })
+  log(tx, `${name} activated. All units have activated.`)
+  endRound(tx)
+  tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: s.activeSeat, newRound: true })
 }
 
 // ---------------------------------------------------------------------------
-// Statuses
+// Recovery
 
 function isImmune(u: UnitState, status: StatusId): boolean {
   return unitTraits(u).immune.includes(status)
+}
+
+/**
+ * Recovery Phase (07-gameplay-overview, 16-status-effects): Bleed deals its damage at the
+ * start, then units unexhaust, replenish Energy and lose 1 of each status token.
+ */
+function endRound(tx: Tx) {
+  const s = tx.s
+  s.phase = 'recovery'
+  const round = s.round
+  log(tx, `Round ${round} — Recovery phase.`)
+
+  const bleed = applyBleedDamage(s.units, (u) => isImmune(u, 'bleed'))
+  s.units = bleed.units
+  for (const r of bleed.results) {
+    const u = findUnit(s, r.unitId)!
+    log(tx, `${charName(u)} bleeds for ${r.damage} (${r.hp}/${u.maxHp} HP).`)
+    tx.events.push({ type: 'unitDamaged', unitId: u.id, sourceUnitId: null, damage: r.damage, hp: r.hp, cause: 'bleed' })
+    if (r.downed) downUnit(tx, u)
+  }
+
+  s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses })
+  log(tx, 'Units unexhausted, Energy replenished, 1 of each status token removed.')
+  tx.events.push({
+    type: 'recoveryResolved',
+    round,
+    bleed: bleed.results.map((r) => ({ unitId: r.unitId, damage: r.damage, downed: r.downed })),
+  })
+
+  s.round = round + 1
+  s.phase = 'action'
+  s.activeSeat = roundStartSeat(s, s.round)
+  log(tx, `Round ${s.round} begins — ${playerLabel(s, s.activeSeat)} activates first.`)
+  tx.events.push({ type: 'roundStarted', round: s.round, startingSeat: s.activeSeat })
 }
 
 // ---------------------------------------------------------------------------

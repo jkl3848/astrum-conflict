@@ -337,10 +337,12 @@ describe('activation alternation', () => {
     }
     expect(s.activeSeat).toBe('B')
     const last = apply(s, { type: 'endActivation', unitId: 'B-siphon-2' })
-    expect(last.events).toContainEqual({ type: 'activationEnded', unitId: 'B-siphon-2', nextSeat: 'A', newRound: true })
+    expect(last.events).toContainEqual({ type: 'activationEnded', unitId: 'B-siphon-2', nextSeat: 'B', newRound: true })
     s = last.state
     expect(s.round).toBe(2)
-    expect(s.activeSeat).toBe('A')
+    // Players alternate who starts each round: A started round 1, so B starts round 2.
+    expect(s.activeSeat).toBe('B')
+    expect(last.events).toContainEqual({ type: 'roundStarted', round: 2, startingSeat: 'B' })
     for (const u of s.units) {
       expect(u).toMatchObject({ activated: false, energy: u.maxEnergy, freeMoveRemaining: gameConstants.freeMovement })
     }
@@ -488,6 +490,20 @@ describe('purity', () => {
 
 // ---------------------------------------------------------------------------
 // Rules enforcement
+
+/** End activations (first ready unit of the active seat) until the round rolls over or the game ends. */
+function finishRound(s: MatchState): { state: MatchState; events: ApplyResult['events'] } {
+  const round = s.round
+  const events: ApplyResult['events'] = []
+  while (s.status === 'playing' && s.round === round) {
+    const next = s.units.find((u) => u.seat === s.activeSeat && !u.activated && !u.downed)
+    const res = apply(s, { type: 'endActivation', unitId: next?.id ?? null })
+    if (!res.ok) throw new Error(`endActivation rejected: ${res.error}`)
+    events.push(...res.events)
+    s = res.state
+  }
+  return { state: s, events }
+}
 
 describe('moving to an unreachable square', () => {
   it('does not begin an activation', () => {
@@ -735,10 +751,43 @@ describe('downed units score once', () => {
   })
 })
 
-describe('statuses', () => {
+describe('recovery phase', () => {
+  it('bleeds, refreshes, removes one of each status and emits an event', () => {
+    let s = playing()
+    s = patchUnit(s, EAGLE, { statuses: { bleed: 2, stunned: 1, shield: 1 }, exhausted: ['soaring-strike'] })
+    s = patchUnit(s, JACK, { statuses: { bleed: 1 } }) // immune to bleed (passive)
+    s = patchUnit(s, DIVINITY, { statuses: { slow: 1 } })
+    const { state, events } = finishRound(s)
+    expect(state.round).toBe(2)
+    expect(state.phase).toBe('action')
+    expect(unit(state, EAGLE)).toMatchObject({ hp: 3, energy: 0, exhausted: [], activated: false, statuses: { bleed: 1, shield: 1 } })
+    expect(unit(state, EAGLE).freeMoveRemaining).toBe(gameConstants.freeMovement)
+    expect(unit(state, JACK).hp).toBe(7)
+    expect(unit(state, DIVINITY).statuses).toEqual({})
+    expect(events).toContainEqual({ type: 'recoveryResolved', round: 1, bleed: [{ unitId: EAGLE, damage: 2, downed: false }] })
+    expect(state.log.map((l) => l.text)).toContain('Eagle bleeds for 2 (3/5 HP).')
+  })
+
   it('slowed units get no free movement', () => {
     const s = patchUnit(playing(), EAGLE, { statuses: { slow: 1 } })
     expect(reachableFor(s, EAGLE).has('0,6')).toBe(true) // 6 energy
     expect(reachableFor(s, EAGLE).has('0,7')).toBe(false)
+  })
+
+  it('a unit downed by Bleed scores for the opponent', () => {
+    const s = patchUnit(playing(), WOLFFE, { hp: 1, statuses: { bleed: 1 } })
+    const { state, events } = finishRound(s)
+    expect(unit(state, WOLFFE)).toMatchObject({ hp: 0, downed: true })
+    expect(state.scores.A).toBe(130)
+    expect(events).toContainEqual({ type: 'unitDowned', unitId: WOLFFE, scoringSeat: 'A', points: 130 })
+  })
+})
+
+describe('round order', () => {
+  it('round 1 starts with the scenario starting player and alternates after', () => {
+    const s = playing()
+    expect(s.activeSeat).toBe('A')
+    expect(finishRound(s).state.activeSeat).toBe('B')
+    expect(finishRound(finishRound(s).state).state.activeSeat).toBe('A')
   })
 })
