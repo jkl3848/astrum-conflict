@@ -21,7 +21,9 @@ const props = withDefaults(
 
 const src = ref(devLogo)
 
+// The bundled logo is always available; only hit Storage when a remote override is opted into.
 onMounted(async () => {
+  if (import.meta.env.VITE_REMOTE_LOGO !== 'true') return
   const remote = await loadArtUrl('logo/astrum_conflict_logo_color_trans.png')
   if (remote) src.value = remote
 })
