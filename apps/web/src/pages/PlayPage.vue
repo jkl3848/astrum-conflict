@@ -10,6 +10,7 @@ import DiceTray from '../ui/DiceTray.vue'
 import TeamPicker from '../ui/TeamPicker.vue'
 import UnitInspector from '../ui/UnitInspector.vue'
 import EpicHand from '../ui/EpicHand.vue'
+import MatchResult from '../ui/MatchResult.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,6 +35,7 @@ const turnBanner = computed(() => {
   const g = store.game
   if (!g) return ''
   if (g.status === 'setup') return 'Setup — place buildings'
+  if (g.status === 'finished') return 'Game over'
   return `${activeName.value}'s turn`
 })
 
@@ -290,6 +292,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
         </div>
 
         <aside class="flex min-h-0 flex-col gap-2 overflow-y-auto border-l border-black/40 p-2">
+          <MatchResult />
           <div v-if="store.game.status === 'setup'" class="ink-panel p-4">
             <h3 class="comic-title text-lg">Building setup</h3>
             <p class="mt-1 text-sm text-white/70">

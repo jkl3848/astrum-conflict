@@ -6,6 +6,8 @@ import { getCharacter, type UnitState } from '@astrum/game'
 const props = defineProps<{
   unit: UnitState
   selected?: boolean
+  /** While choosing an ability target: valid targets glow, others are marked out. */
+  target?: 'valid' | 'invalid' | null
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +36,12 @@ const color = computed(() =>
     <TresMesh v-if="selected" :position="[0, 0.08, 0]" :rotation-x="-Math.PI / 2">
       <TresRingGeometry :args="[0.45, 0.55, 24]" />
       <TresMeshBasicMaterial color="#7dcbc4" />
+    </TresMesh>
+
+    <!-- target ring -->
+    <TresMesh v-if="target" :position="[0, 0.09, 0]" :rotation-x="-Math.PI / 2">
+      <TresRingGeometry :args="[0.45, target === 'valid' ? 0.62 : 0.5, 24]" />
+      <TresMeshBasicMaterial :color="target === 'valid' ? '#e8b84a' : '#555'" />
     </TresMesh>
 
     <!-- comic standee card -->
