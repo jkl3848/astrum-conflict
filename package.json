@@ -17,7 +17,9 @@
     "content:release": "npm run content:release -w @astrum/game --",
     "upload-assets": "tsx scripts/upload-assets.ts",
     "emulators": "firebase emulators:start",
-    "deploy": "npm run build && firebase deploy"
+    "deploy": "npm run build && firebase deploy",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-astrum-rules \"npm run test:rules -w @astrum/functions\"",
+    "test:functions": "npm run test -w @astrum/functions"
   },
   "devDependencies": {
     "firebase-tools": "^14.0.0",
