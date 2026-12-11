@@ -104,7 +104,8 @@ describe('online match through the emulators', () => {
   it('assigns teams, starts and confirms setup through dispatch', async () => {
     const lists = sampleLists()
     await expectError(dispatch(guest, { type: 'assignTeam', seat: 'A', list: lists.A }), 'failed-precondition', /own seat/)
-    await dispatch(host, { type: 'assignTeam', seat: 'A', list: withEpics(lists.A) })
+    // undefined optional fields arrive as null over the callable wire format.
+    await dispatch(host, { type: 'assignTeam', seat: 'A', list: { ...withEpics(lists.A), contentVersion: undefined } })
     await dispatch(guest, { type: 'assignTeam', seat: 'B', list: withEpics(lists.B) })
     await expectError(dispatch(guest, { type: 'startMatch' }), 'failed-precondition', /host/)
     await dispatch(host, { type: 'startMatch' })
