@@ -125,8 +125,15 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
       case 'setPlayMode':
       case 'startMatch':
       case 'quickStart':
+      case 'confirmSetup':
         if (actor !== 'A') return 'Only the host can do that.'
         break
+      case 'adjustStat':
+      case 'toggleStatus': {
+        const u = findUnit(state, action.unitId)
+        if (u && u.seat !== actor) return 'You can only adjust your own units.'
+        break
+      }
     }
   }
   return null

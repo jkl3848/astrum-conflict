@@ -19,7 +19,8 @@
     "emulators": "firebase emulators:start",
     "deploy": "npm run build && firebase deploy",
     "test:rules": "firebase emulators:exec --only firestore,storage --project demo-astrum-rules \"npm run test:rules -w @astrum/functions\"",
-    "test:functions": "npm run test -w @astrum/functions"
+    "test:functions": "npm run test -w @astrum/functions",
+    "test:online": "npm run build:functions && firebase emulators:exec --only auth,firestore,functions --project demo-astrum-online \"npm run test:online -w @astrum/functions\""
   },
   "devDependencies": {
     "firebase-tools": "^14.0.0",

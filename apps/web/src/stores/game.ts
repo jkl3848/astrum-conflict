@@ -16,6 +16,7 @@ import {
   pendingRoll as pendingRollSel,
   reachCellsFor,
   unitAbilities,
+  viewMatchState,
   type Ability,
   type ApplyResult,
   type Faction,
@@ -24,17 +25,31 @@ import {
   type MatchState,
   type MatchPlayer,
   type MatchStatus,
+  type PrivateSeatState,
+  type PublicMatchState,
   type SeatId,
   type StatusId,
   type TeamList,
   type UnitState,
 } from '@astrum/game'
-import { ensureSignedIn, firebaseConfigured, getFirebaseFunctions } from '../firebase'
-import { httpsCallable } from 'firebase/functions'
+import { firebaseConfigured } from '../firebase'
+import {
+  createOnlineGame,
+  joinOnlineGame,
+  onlineErrorMessage,
+  sendAction,
+  watchGame,
+  type SeatTicket,
+} from './onlineSession'
 
 // Game rules live in @astrum/game (applyAction + selectors). This store only holds the
 // current match state plus UI state (selection, which seat this device is), and turns
 // component calls into MatchActions.
+//
+// Local hotseat: actions run through the reducer right here.
+// Online: the server owns the state. `game` is rebuilt from Firestore snapshots of the public
+// game doc + this player's private doc, and actions go to the `dispatch` callable. The local
+// reducer still runs first, against a predicted state, for instant validation and UI reactions.
 
 export type GameStatus = MatchStatus
 export type Seat = MatchPlayer
@@ -48,6 +63,26 @@ export const useGameStore = defineStore('game', () => {
   const selectedBuildingId = ref<string | null>(null)
   const mode = ref<'offline' | 'online'>('offline')
   const mySeat = ref<SeatId | null>('A')
+
+  // --- online session ------------------------------------------------------------
+  const onlineAvailable = firebaseConfigured
+  /** The online room this device is in, or null for local play. */
+  const online = ref<SeatTicket | null>(null)
+  const onlineState = ref<'idle' | 'connecting' | 'live' | 'error'>('idle')
+  /** Connection / join problems (full game, not found...). */
+  const onlineError = ref<string | null>(null)
+  /** Last move the server (or local pre-validation) rejected. */
+  const actionError = ref<string | null>(null)
+  let unsubscribe: (() => void) | null = null
+  let sessionSeq = 0
+  let lastPublic: { state: PublicMatchState; version: number } | null = null
+  let lastPrivate: PrivateSeatState | null = null
+  /** Local prediction used to validate actions queued before the server caught up. */
+  let predicted: MatchState | null = null
+  let inFlight = 0
+  let awaitedVersion = 0
+  let sendChain: Promise<unknown> = Promise.resolve()
+  const serverVersion = ref(0)
 
   const selectedUnit = computed(() => (game.value ? findUnit(game.value, selectedUnitId.value) : null))
   const activatingUnitId = computed(() => game.value?.activation?.unitId ?? null)
@@ -72,6 +107,7 @@ export const useGameStore = defineStore('game', () => {
   /** Run an action through the rules engine and adopt the resulting state. */
   function dispatch(action: MatchAction): ApplyResult | null {
     if (!game.value) return null
+    if (online.value) return dispatchOnline(action)
     const result = applyAction(toRaw(game.value), action, {
       rng: Math.random,
       now: Date.now,
@@ -82,6 +118,173 @@ export const useGameStore = defineStore('game', () => {
     game.value = result.state
     for (const e of result.events) reactToEvent(e, result.state)
     return result
+  }
+
+  /**
+   * Validate locally (instant feedback, UI reactions), then send to the server. Sends are
+   * serialized so a chain like resolve-roll-then-move arrives in order.
+   */
+  function dispatchOnline(action: MatchAction): ApplyResult | null {
+    const ticket = online.value
+    if (!ticket || !game.value) return null
+    const base = predicted ?? toRaw(game.value)
+    const result = applyAction(base, action, { rng: Math.random, now: Date.now, actor: mySeat.value })
+    if (!result.ok) {
+      showActionError(result.error)
+      return result
+    }
+    actionError.value = null
+    predicted = result.state
+    inFlight += 1
+    for (const e of result.events) reactToEvent(e, result.state)
+    const session = sessionSeq
+    sendChain = sendChain
+      .then(() => sendAction(ticket.gameId, action))
+      .then((res) => {
+        if (session !== sessionSeq) return
+        awaitedVersion = Math.max(awaitedVersion, res.version)
+      })
+      .catch((err) => {
+        if (session !== sessionSeq) return
+        showActionError(onlineErrorMessage(err))
+        // The prediction is wrong now; fall back to the server state.
+        awaitedVersion = 0
+        predicted = null
+      })
+      .finally(() => {
+        if (session !== sessionSeq) return
+        inFlight -= 1
+        settlePrediction()
+      })
+    return result
+  }
+
+  let errorTimer: ReturnType<typeof setTimeout> | null = null
+  function showActionError(message: string) {
+    actionError.value = message
+    if (errorTimer) clearTimeout(errorTimer)
+    errorTimer = setTimeout(() => {
+      if (actionError.value === message) actionError.value = null
+    }, 6000)
+  }
+
+  /** Drop the prediction once every sent action is reflected in a snapshot. */
+  function settlePrediction() {
+    if (inFlight === 0 && serverVersion.value >= awaitedVersion) predicted = null
+  }
+
+  function rebuildOnlineView() {
+    if (!lastPublic) return
+    const pub = lastPublic.state
+    const uidSeat = online.value?.seat ?? null
+    mySeat.value = uidSeat
+    game.value = viewMatchState(pub, lastPrivate, uidSeat)
+  }
+
+  async function connect(ticket: SeatTicket) {
+    leaveOnline()
+    const session = ++sessionSeq
+    game.value = null
+    online.value = ticket
+    mySeat.value = ticket.seat
+    mode.value = 'online'
+    onlineState.value = 'connecting'
+    try {
+      const unsub = await watchGame(ticket.gameId, {
+        onPublic: (snap) => {
+          if (session !== sessionSeq) return
+          const prevStatus = lastPublic?.state.status
+          const prevSeat = lastPublic?.state.activeSeat
+          lastPublic = snap
+          serverVersion.value = snap.version
+          onlineState.value = 'live'
+          rebuildOnlineView()
+          if (prevStatus && prevStatus !== snap.state.status) {
+            // Mirror the local reactions for transitions the other player triggered.
+            if (snap.state.status === 'setup') reactToEvent({ type: 'matchStarted' }, game.value!)
+            if (snap.state.status === 'playing') reactToEvent({ type: 'setupConfirmed' }, game.value!)
+          } else if (snap.state.status === 'playing' && prevSeat && prevSeat !== snap.state.activeSeat) {
+            const nextSeat = snap.state.activeSeat
+            reactToEvent({ type: 'activationEnded', unitId: '', nextSeat, newRound: false }, game.value!)
+          }
+          settlePrediction()
+        },
+        onPrivate: (priv) => {
+          if (session !== sessionSeq) return
+          lastPrivate = priv
+          rebuildOnlineView()
+        },
+        onError: (err) => {
+          if (session !== sessionSeq) return
+          onlineState.value = 'error'
+          onlineError.value = onlineErrorMessage(err)
+        },
+      })
+      if (session !== sessionSeq) unsub()
+      else unsubscribe = unsub
+    } catch (err) {
+      if (session !== sessionSeq) return
+      onlineState.value = 'error'
+      onlineError.value = onlineErrorMessage(err)
+    }
+  }
+
+  /** Host a new online room. Returns its code, or null on failure (see onlineError). */
+  async function createOnline(name = 'Host'): Promise<string | null> {
+    onlineError.value = null
+    onlineState.value = 'connecting'
+    try {
+      const ticket = await createOnlineGame(name)
+      await connect(ticket)
+      return ticket.code
+    } catch (err) {
+      onlineState.value = 'error'
+      onlineError.value = onlineErrorMessage(err)
+      return null
+    }
+  }
+
+  /** Join (or rejoin after a refresh) the room with this code. */
+  async function joinOnline(code: string, name = 'Guest'): Promise<boolean> {
+    onlineError.value = null
+    if (!onlineAvailable) {
+      onlineState.value = 'error'
+      onlineError.value = 'Online play is not configured on this site.'
+      return false
+    }
+    onlineState.value = 'connecting'
+    try {
+      const ticket = await joinOnlineGame(code.trim().toUpperCase(), name)
+      await connect(ticket)
+      return onlineError.value === null
+    } catch (err) {
+      onlineState.value = 'error'
+      onlineError.value = onlineErrorMessage(err)
+      return false
+    }
+  }
+
+  /** Stop listening and forget the online room (the server game is left as is). */
+  function leaveOnline() {
+    sessionSeq += 1
+    unsubscribe?.()
+    unsubscribe = null
+    const wasOnline = Boolean(online.value)
+    online.value = null
+    lastPublic = null
+    lastPrivate = null
+    predicted = null
+    inFlight = 0
+    awaitedVersion = 0
+    serverVersion.value = 0
+    sendChain = Promise.resolve()
+    actionError.value = null
+    if (wasOnline) {
+      game.value = null
+      mode.value = 'offline'
+      mySeat.value = 'A'
+      onlineState.value = 'idle'
+    }
   }
 
   function reactToEvent(e: MatchEvent, state: MatchState) {
@@ -132,6 +335,9 @@ export const useGameStore = defineStore('game', () => {
   // --- room lifecycle ----------------------------------------------------------
 
   function createLocal(name = 'Host') {
+    leaveOnline()
+    onlineError.value = null
+    onlineState.value = 'idle'
     const code = generateRoomCode(Math.random)
     game.value = createMatchState({ code, hostName: name, now: Date.now() })
     mode.value = 'offline'
@@ -140,35 +346,11 @@ export const useGameStore = defineStore('game', () => {
     return code
   }
 
-  function joinLocal(code: string, name: string) {
-    if (!game.value || game.value.code !== code.toUpperCase()) {
-      // create a stub joinable lobby for demo
-      createLocal('Host')
-      game.value!.code = code.toUpperCase()
-    }
-    dispatch({ type: 'joinSeat', seat: 'B', uid: 'local-b', name })
-    mySeat.value = 'B'
-  }
-
-  async function createOnline() {
-    if (!firebaseConfigured) {
-      return createLocal()
-    }
-    await ensureSignedIn()
-    const fn = httpsCallable(getFirebaseFunctions(), 'createGame')
-    const res = await fn({})
-    const data = res.data as { gameId: string; code: string }
-    // Note: createLocal() resets mode to 'offline'; preserved from the previous store.
-    mode.value = 'online'
-    createLocal()
-    game.value = createMatchState({ code: data.code, id: data.gameId, playMode: 'online', now: Date.now() })
-    return data.code
-  }
-
   // --- lobby ---------------------------------------------------------------------
 
+  /** Local rooms only; switching between local and online is createLocal / createOnline. */
   function setPlayMode(playMode: 'local' | 'online') {
-    if (!game.value) return
+    if (!game.value || online.value) return
     mode.value = playMode === 'local' ? 'offline' : 'online'
     dispatch({ type: 'setPlayMode', playMode })
   }
@@ -310,10 +492,6 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'rollAttack', unitId: selectedUnitId.value, dice: abilityDice, modifier })
   }
 
-  async function rollAttackOnline(abilityDice: number, modifier = 0) {
-    rollAttack(abilityDice, modifier)
-  }
-
   function endActivation() {
     cancelTargeting()
     resolvePendingRoll()
@@ -363,8 +541,14 @@ export const useGameStore = defineStore('game', () => {
     mySeat,
     dispatch,
     createLocal,
-    joinLocal,
     createOnline,
+    joinOnline,
+    leaveOnline,
+    online,
+    onlineAvailable,
+    onlineState,
+    onlineError,
+    actionError,
     setPlayMode,
     canEditSeat,
     setReady,
@@ -387,7 +571,6 @@ export const useGameStore = defineStore('game', () => {
     playEpic,
     drawEpicForSeat,
     rollAttack,
-    rollAttackOnline,
     endActivation,
   }
 })

@@ -12,7 +12,8 @@
     "deploy": "firebase deploy --only functions",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run",
-    "test:rules": "vitest run --config vitest.rules.config.ts"
+    "test:rules": "vitest run --config vitest.rules.config.ts",
+    "test:online": "vitest run --config vitest.online.config.ts"
   },
   "dependencies": {
     "firebase-admin": "^13.0.2",
