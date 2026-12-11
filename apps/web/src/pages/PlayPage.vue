@@ -15,7 +15,10 @@ const route = useRoute()
 const router = useRouter()
 const store = useGameStore()
 const drawer = useRulesDrawer()
-const displayName = ref('Player')
+const displayName = ref(store.game?.players[store.mySeat ?? 'A'].name || 'Player A')
+watch(displayName, (name) => {
+  if (store.game) store.game.players[store.mySeat ?? 'A'].name = name.trim() || `Player ${store.mySeat ?? 'A'}`
+})
 const shareNote = ref('')
 const statusKeys: StatusId[] = ['bleed', 'slow', 'stunned', 'shield', 'stealth']
 
@@ -40,7 +43,7 @@ const turnBanner = computed(() => {
 onMounted(() => {
   if (!store.game) {
     if (route.params.code) {
-      store.createLocal('Host')
+      store.createLocal(displayName.value)
       store.game!.code = String(route.params.code).toUpperCase()
     } else {
       const c = store.createLocal(displayName.value)
@@ -61,7 +64,7 @@ watch(
   () => route.params.code,
   (c) => {
     if (c && store.game && store.game.code !== String(c).toUpperCase()) {
-      store.createLocal('Host')
+      store.createLocal(displayName.value)
       store.game!.code = String(c).toUpperCase()
     }
   },
