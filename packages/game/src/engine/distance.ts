@@ -62,44 +62,102 @@ export interface ReachOptions {
   constants: GameConstants
 }
 
-/** Dijkstra reachability with alternating diagonal step costs. */
+interface QueueItem {
+  x: number
+  y: number
+  cost: number
+  /** Parity of diagonals used so far (0 = even, next diagonal costs 1; 1 = odd, next costs 2). */
+  parity: number
+}
+
+/** Minimal binary min-heap keyed on `cost`. */
+class MinHeap {
+  private items: QueueItem[] = []
+  get size(): number {
+    return this.items.length
+  }
+  push(item: QueueItem) {
+    const a = this.items
+    a.push(item)
+    let i = a.length - 1
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      if (a[p].cost <= a[i].cost) break
+      ;[a[p], a[i]] = [a[i], a[p]]
+      i = p
+    }
+  }
+  pop(): QueueItem | undefined {
+    const a = this.items
+    if (!a.length) return undefined
+    const top = a[0]
+    const last = a.pop()!
+    if (a.length) {
+      a[0] = last
+      let i = 0
+      for (;;) {
+        const l = 2 * i + 1
+        const r = l + 1
+        let m = i
+        if (l < a.length && a[l].cost < a[m].cost) m = l
+        if (r < a.length && a[r].cost < a[m].cost) m = r
+        if (m === i) break
+        ;[a[m], a[i]] = [a[i], a[m]]
+        i = m
+      }
+    }
+    return top
+  }
+}
+
+/**
+ * Dijkstra reachability with alternating diagonal step costs.
+ *
+ * The cost of a diagonal step depends on how many diagonals the path has used so far, so
+ * the search state is (cell, diagonal parity): a path that reaches a cell at the same cost
+ * but with an even diagonal count is strictly better for continuing diagonally and must not
+ * be pruned. The returned map holds the cheapest cost per cell over both parities.
+ */
 export function reachableSquares(opts: ReachOptions): Map<string, number> {
   const { from, budget, mapSize, hasFlight, blockers, constants } = opts
+  const best = new Map<string, number>() // `${cellKey}|${parity}` -> cost
   const dist = new Map<string, number>()
   const start = key(from.x, from.y)
   dist.set(start, 0)
-  const queue: { x: number; y: number; cost: number; diagsUsed: number }[] = [
-    { x: from.x, y: from.y, cost: 0, diagsUsed: 0 },
-  ]
+  best.set(`${start}|0`, 0)
+  const heap = new MinHeap()
+  heap.push({ x: from.x, y: from.y, cost: 0, parity: 0 })
 
-  while (queue.length) {
-    queue.sort((a, b) => a.cost - b.cost)
-    const cur = queue.shift()!
+  while (heap.size) {
+    const cur = heap.pop()!
+    if ((best.get(`${key(cur.x, cur.y)}|${cur.parity}`) ?? Infinity) < cur.cost) continue // stale entry
     for (const n of neighbors(cur.x, cur.y, mapSize)) {
       const k = key(n.x, n.y)
       if (blockers.enemy.has(k)) continue
-      if (blockers.buildingWall.has(k) && !blockers.entrance.has(k)) continue
       if (blockers.terrain.has(k) && !hasFlight) continue
+      if (blockers.buildingWall.has(k) && !blockers.entrance.has(k)) continue
       if (blockers.blocked.has(k) && !blockers.ally.has(k)) continue
 
       const isDiag = n.x !== cur.x && n.y !== cur.y
       let step = 1
-      let nextDiags = cur.diagsUsed
+      let nextParity = cur.parity
       if (isDiag && constants.diagonalAlternating) {
-        step = cur.diagsUsed % 2 === 0 ? 1 : 2
-        nextDiags = cur.diagsUsed + 1
+        step = cur.parity === 0 ? 1 : 2
+        nextParity = 1 - cur.parity
       }
       const nextCost = cur.cost + step
       if (nextCost > budget) continue
-      const prev = dist.get(k)
+      const stateKey = `${k}|${nextParity}`
+      const prev = best.get(stateKey)
       if (prev !== undefined && prev <= nextCost) continue
-      // Cannot end on ally-occupied square
-      dist.set(k, nextCost)
-      queue.push({ x: n.x, y: n.y, cost: nextCost, diagsUsed: nextDiags })
+      best.set(stateKey, nextCost)
+      const prevCell = dist.get(k)
+      if (prevCell === undefined || nextCost < prevCell) dist.set(k, nextCost)
+      heap.push({ x: n.x, y: n.y, cost: nextCost, parity: nextParity })
     }
   }
 
-  // Filter: cannot end on ally or start
+  // Cannot end on an ally-occupied square (allies may be moved through).
   for (const [k] of [...dist]) {
     if (k === start) continue
     if (blockers.ally.has(k)) dist.delete(k)
