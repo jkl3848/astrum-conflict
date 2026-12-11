@@ -564,6 +564,19 @@ describe('action guards', () => {
     expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'A' })).ok).toBe(false)
     expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'B' })).ok).toBe(true)
   })
+
+  it('online, only the host locks setup and players only adjust their own units', () => {
+    const setup = online(inSetup())
+    expect(apply(setup, { type: 'confirmSetup' }, makeCtx({ actor: 'B' }))).toMatchObject({ ok: false, error: 'Only the host can do that.' })
+    expect(apply(setup, { type: 'confirmSetup' }, makeCtx({ actor: 'A' })).ok).toBe(true)
+    const s = online(playing())
+    const asB = makeCtx({ actor: 'B' })
+    expect(apply(s, { type: 'adjustStat', unitId: EAGLE, stat: 'hp', delta: -1 }, asB).ok).toBe(false)
+    expect(apply(s, { type: 'toggleStatus', unitId: EAGLE, status: 'bleed' }, asB).ok).toBe(false)
+    expect(apply(s, { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: -1 }, asB).ok).toBe(true)
+    // Local hotseat keeps the manual trackers unrestricted.
+    expect(apply(playing(), { type: 'adjustStat', unitId: EAGLE, stat: 'hp', delta: -1 }, asB).ok).toBe(true)
+  })
 })
 
 describe('targeted abilities', () => {
