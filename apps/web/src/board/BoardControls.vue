@@ -11,11 +11,14 @@ const TARGET: [number, number, number] = [BOARD_CENTER, 0, BOARD_CENTER]
 const MIN_DISTANCE = 12
 
 /**
- * Look across the board diagonal from a seat's starting corner, so that seat's zone sits at the
- * bottom-centre of the screen. Seat A starts at (0,0), seat B at the opposite corner.
+ * Candidate camera headings for a seat, so that seat's starting corner is at the bottom of the
+ * screen. Seat A starts at (0,0), seat B at the opposite corner. The diagonal view puts the zone
+ * bottom-centre; the edge-on view (bottom corner) is much tighter on narrow/portrait canvases.
  */
-function azimuthFor(seat: 'A' | 'B') {
-  return seat === 'A' ? (5 * Math.PI) / 4 : Math.PI / 4
+function azimuthsFor(seat: 'A' | 'B'): { diagonal: number; edge: number } {
+  return seat === 'A'
+    ? { diagonal: (5 * Math.PI) / 4, edge: Math.PI }
+    : { diagonal: Math.PI / 4, edge: 0 }
 }
 
 const { camera, controls: tresControls, sizes } = useTres()
@@ -70,6 +73,7 @@ function fitDistance(cam: PerspectiveCamera, azimuth: number): number {
 
 interface BoardOrbit {
   target: Vector3
+  maxDistance: number
   update: () => void
 }
 
@@ -129,16 +133,25 @@ function resetView(seat: 'A' | 'B' = viewSeat()) {
   const cam = camera.value
   const c = controls()
   if (!cam || !c) return
-  const azimuth = azimuthFor(seat)
+  const options = azimuthsFor(seat)
+  let azimuth = options.diagonal
   let dist = 26
   if (cam instanceof PerspectiveCamera) {
     if (sizes.aspectRatio.value > 0) {
       cam.aspect = sizes.aspectRatio.value
       cam.updateProjectionMatrix()
     }
-    dist = fitDistance(cam, azimuth)
+    dist = fitDistance(cam, options.diagonal)
+    // Prefer the diagonal; switch to edge-on only when it frames the board noticeably larger.
+    const edgeDist = fitDistance(cam, options.edge)
+    if (edgeDist < dist * 0.85) {
+      azimuth = options.edge
+      dist = edgeDist
+    }
   }
   maxDistance.value = Math.max(42, Math.ceil(dist * 1.25))
+  // Apply now too: the prop only reaches the controls on the next render, and update() clamps.
+  c.maxDistance = maxDistance.value
   c.target.set(...TARGET)
   cam.position.set(
     BOARD_CENTER + dist * Math.sin(POLAR) * Math.sin(azimuth),
