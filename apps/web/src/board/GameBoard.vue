@@ -79,7 +79,7 @@ const camPos: [number, number, number] = [
 
 <template>
   <div
-    class="board-stage relative h-full min-h-[28rem] w-full overflow-hidden rounded-none border-4 border-black bg-[#9aa7b3]"
+    class="board-stage relative h-full min-h-[20rem] w-full lg:min-h-[28rem] overflow-hidden rounded-none border-4 border-black bg-[#9aa7b3]"
     :class="reachable.length || setup ? 'cursor-pointer' : 'cursor-grab'"
   >
     <TresCanvas clear-color="#9aa7b3" shadows>

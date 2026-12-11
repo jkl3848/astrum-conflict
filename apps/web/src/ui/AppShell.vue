@@ -23,7 +23,7 @@ const primaryLinks = [
 </script>
 
 <template>
-  <div class="flex min-h-dvh flex-col" :class="isPlay ? 'h-dvh overflow-hidden' : 'min-h-screen'">
+  <div class="flex min-h-dvh flex-col" :class="isPlay ? 'lg:h-dvh lg:overflow-hidden' : 'min-h-screen'">
     <header class="sticky top-0 z-40 border-b-4 border-black bg-[rgba(11,11,12,0.92)] backdrop-blur">
       <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 md:gap-4">
         <GameLogo max-height-class="max-h-10 md:max-h-12" priority="eager" />

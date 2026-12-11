@@ -97,7 +97,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
 <template>
   <div
     class="play-shell flex min-h-0 flex-1 flex-col"
-    :class="store.game?.status === 'lobby' ? 'overflow-auto' : 'h-full overflow-hidden'"
+    :class="store.game?.status === 'lobby' ? 'overflow-auto' : 'lg:h-full lg:overflow-hidden'"
   >
     <RulesDrawer />
 
@@ -234,8 +234,8 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
         </div>
       </header>
 
-      <div class="grid min-h-0 flex-1 lg:grid-cols-[13rem_minmax(0,1fr)_22rem]">
-        <aside class="max-h-[calc(100dvh-8rem)] space-y-2 overflow-y-auto border-r border-black/40 p-2">
+      <div class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[13rem_minmax(0,1fr)_22rem]">
+        <aside class="order-3 grid grid-cols-2 content-start gap-2 border-black/40 p-2 sm:grid-cols-3 lg:order-none lg:block lg:max-h-[calc(100dvh-8rem)] lg:space-y-2 lg:overflow-y-auto lg:border-r">
           <div
             v-if="store.game.status === 'setup'"
             class="rounded border-2 border-black/50 bg-black/35 p-2 text-xs text-white/80"
@@ -289,11 +289,11 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           </div>
         </aside>
 
-        <div class="relative min-h-[28rem]">
+        <div class="relative order-1 h-[65dvh] min-h-[20rem] lg:order-none lg:h-auto lg:min-h-[28rem]">
           <GameBoard />
         </div>
 
-        <aside class="flex min-h-0 flex-col gap-2 overflow-y-auto border-l border-black/40 p-2">
+        <aside class="order-2 flex min-h-0 flex-col gap-2 border-black/40 p-2 lg:order-none lg:overflow-y-auto lg:border-l">
           <div v-if="store.game.status === 'setup'" class="ink-panel p-4">
             <h3 class="comic-title text-lg">Building setup</h3>
             <p class="mt-1 text-sm text-white/70">
