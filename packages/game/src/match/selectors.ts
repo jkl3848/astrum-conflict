@@ -1,7 +1,7 @@
 import { gameConstants, getCharacter } from '../content/bundle.js'
 import { reachableSquares, type BoardBlockers } from '../engine/distance.js'
 import type { UnitState } from '../types.js'
-import { cellKey, MAP_SIZE, type SeatId } from './board.js'
+import { buildingWallKeys, cellKey, MAP_SIZE, type SeatId } from './board.js'
 import type { MatchState } from './state.js'
 
 export interface ReachCell {
@@ -59,15 +59,25 @@ export function emptyBlockers(): BoardBlockers {
     enemy: new Set<string>(),
     ally: new Set<string>(),
     terrain: new Set<string>(),
-    buildingWall: new Set<string>(),
-    entrance: new Set<string>(),
+    walls: new Set<string>(),
     elevation: new Map<string, number>(),
   }
 }
 
-/** Movement blockers as seen by `unit`: other standing units are allies or enemies. */
+/** Wall segments of every building on the board. */
+export function boardWalls(state: Pick<MatchState, 'buildings'>): Set<string> {
+  const walls = new Set<string>()
+  for (const b of state.buildings) for (const k of buildingWallKeys(b)) walls.add(k)
+  return walls
+}
+
+/**
+ * Movement / Line of Sight blockers as seen by `unit`: building walls, and other standing
+ * units as allies or enemies. (Downed units' tokens stay on the board but do not block.)
+ */
 export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
   const blockers = emptyBlockers()
+  blockers.walls = boardWalls(state)
   for (const other of state.units) {
     if (other.downed || other.id === unit.id) continue
     const k = cellKey(other.pos.x, other.pos.y)

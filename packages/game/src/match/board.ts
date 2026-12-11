@@ -1,4 +1,5 @@
 import { gameConstants } from '../content/bundle.js'
+import { wallKey } from '../engine/distance.js'
 import type { Pos } from '../types.js'
 
 /** Board size in squares (square board, MAP_SIZE x MAP_SIZE). */
@@ -73,6 +74,58 @@ export function footprintKeys(b: BoardBuilding): string[] {
     for (let y = b.y; y < b.y + b.h; y++) {
       keys.push(cellKey(x, y))
     }
+  }
+  return keys
+}
+
+/**
+ * The doorway square: the middle square of the entrance side (matches the gap that
+ * BuildingMesh draws centered on that wall).
+ */
+export function entranceCell(b: BoardBuilding): Pos {
+  const midX = b.x + Math.floor(b.w / 2)
+  const midY = b.y + Math.floor(b.h / 2)
+  switch (b.entrance) {
+    case 'N':
+      return { x: midX, y: b.y }
+    case 'S':
+      return { x: midX, y: b.y + b.h - 1 }
+    case 'W':
+      return { x: b.x, y: midY }
+    case 'E':
+      return { x: b.x + b.w - 1, y: midY }
+  }
+}
+
+/** Center square of a building (where Control Point objective tokens go). */
+export function buildingCenter(b: BoardBuilding): Pos {
+  return { x: b.x + Math.floor(b.w / 2), y: b.y + Math.floor(b.h / 2) }
+}
+
+/** Whether square (x, y) is inside the building's footprint. */
+export function isInsideBuilding(b: BoardBuilding, x: number, y: number): boolean {
+  return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h
+}
+
+export function buildingAt(buildings: readonly BoardBuilding[], x: number, y: number): BoardBuilding | null {
+  return buildings.find((b) => isInsideBuilding(b, x, y)) ?? null
+}
+
+/**
+ * Wall segments (see `wallKey`) around a building's footprint: buildings are open-topped
+ * with thin perimeter walls, so every footprint square is walkable from inside, and the
+ * only way in or out is the one-square doorway gap on the entrance side.
+ */
+export function buildingWallKeys(b: BoardBuilding): string[] {
+  const door = entranceCell(b)
+  const keys: string[] = []
+  for (let x = b.x; x < b.x + b.w; x++) {
+    if (!(b.entrance === 'N' && x === door.x)) keys.push(wallKey('h', x, b.y))
+    if (!(b.entrance === 'S' && x === door.x)) keys.push(wallKey('h', x, b.y + b.h))
+  }
+  for (let y = b.y; y < b.y + b.h; y++) {
+    if (!(b.entrance === 'W' && y === door.y)) keys.push(wallKey('v', b.x, y))
+    if (!(b.entrance === 'E' && y === door.y)) keys.push(wallKey('v', b.x + b.w, y))
   }
   return keys
 }

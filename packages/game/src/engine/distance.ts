@@ -30,9 +30,84 @@ export interface BoardBlockers {
   enemy: Set<string>
   ally: Set<string>
   terrain: Set<string>
-  buildingWall: Set<string>
-  entrance: Set<string>
+  /**
+   * Wall segments on the grid lines between squares (see `wallKey`). Building walls are
+   * thin walls on the edge of the footprint, so squares inside a building are walkable;
+   * the walls stop movement and Line of Sight from crossing that edge.
+   */
+  walls: Set<string>
   elevation: Map<string, number>
+}
+
+/**
+ * Key for a unit-length wall segment on the grid lines. Square (x, y) covers
+ * [x, x+1] x [y, y+1]. `v` segments run from (x, y) to (x, y+1) (between squares x-1 and x);
+ * `h` segments run from (x, y) to (x+1, y) (between squares y-1 and y).
+ */
+export function wallKey(dir: 'v' | 'h', x: number, y: number): string {
+  return `${dir}:${x},${y}`
+}
+
+/**
+ * Whether a single king-move step from `a` to adjacent `b` crosses a wall. A diagonal step
+ * passes through the shared corner, so it is blocked by any wall touching that corner
+ * (no cutting around the end of a wall or through a doorway at an angle).
+ */
+export function stepCrossesWall(a: Pos, b: Pos, walls: Set<string>): boolean {
+  if (!walls.size) return false
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  if (dx !== 0 && dy !== 0) {
+    const cx = Math.max(a.x, b.x)
+    const cy = Math.max(a.y, b.y)
+    return (
+      walls.has(wallKey('v', cx, cy - 1)) ||
+      walls.has(wallKey('v', cx, cy)) ||
+      walls.has(wallKey('h', cx - 1, cy)) ||
+      walls.has(wallKey('h', cx, cy))
+    )
+  }
+  if (dx !== 0) return walls.has(wallKey('v', Math.max(a.x, b.x), a.y))
+  return walls.has(wallKey('h', a.x, Math.max(a.y, b.y)))
+}
+
+function cross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+}
+
+/** Closed segment intersection (touching counts). */
+function segmentsTouch(
+  p1x: number, p1y: number, p2x: number, p2y: number,
+  q1x: number, q1y: number, q2x: number, q2y: number,
+): boolean {
+  const d1 = cross(q1x, q1y, q2x, q2y, p1x, p1y)
+  const d2 = cross(q1x, q1y, q2x, q2y, p2x, p2y)
+  const d3 = cross(p1x, p1y, p2x, p2y, q1x, q1y)
+  const d4 = cross(p1x, p1y, p2x, p2y, q2x, q2y)
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true
+  const on = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+    Math.min(ax, bx) <= cx && cx <= Math.max(ax, bx) && Math.min(ay, by) <= cy && cy <= Math.max(ay, by)
+  if (d1 === 0 && on(q1x, q1y, q2x, q2y, p1x, p1y)) return true
+  if (d2 === 0 && on(q1x, q1y, q2x, q2y, p2x, p2y)) return true
+  if (d3 === 0 && on(p1x, p1y, p2x, p2y, q1x, q1y)) return true
+  if (d4 === 0 && on(p1x, p1y, p2x, p2y, q2x, q2y)) return true
+  return false
+}
+
+/** Whether the straight line between the centers of two squares touches any wall segment. */
+export function lineCrossesWall(a: Pos, b: Pos, walls: Set<string>): boolean {
+  const ax = a.x + 0.5
+  const ay = a.y + 0.5
+  const bx = b.x + 0.5
+  const by = b.y + 0.5
+  for (const w of walls) {
+    const [dir, rest] = w.split(':')
+    const [x, y] = rest.split(',').map(Number)
+    const x2 = dir === 'v' ? x : x + 1
+    const y2 = dir === 'v' ? y + 1 : y
+    if (segmentsTouch(ax, ay, bx, by, x, y, x2, y2)) return true
+  }
+  return false
 }
 
 function key(x: number, y: number): string {
@@ -135,8 +210,8 @@ export function reachableSquares(opts: ReachOptions): Map<string, number> {
       const k = key(n.x, n.y)
       if (blockers.enemy.has(k)) continue
       if (blockers.terrain.has(k) && !hasFlight) continue
-      if (blockers.buildingWall.has(k) && !blockers.entrance.has(k)) continue
       if (blockers.blocked.has(k) && !blockers.ally.has(k)) continue
+      if (stepCrossesWall(cur, n, blockers.walls)) continue
 
       const isDiag = n.x !== cur.x && n.y !== cur.y
       let step = 1
@@ -165,12 +240,17 @@ export function reachableSquares(opts: ReachOptions): Map<string, number> {
   return dist
 }
 
-/** Simple LOS: Bresenham; blocked by terrain, building walls (not entrances), other units. */
+/**
+ * Line of Sight between the centers of two squares: blocked by building walls (exact
+ * segment test, so doorways let sight through), and by terrain or units on the squares the
+ * line passes over (Bresenham walk, endpoints excluded).
+ */
 export function hasLineOfSight(
   a: Pos,
   b: Pos,
   blockers: BoardBlockers,
 ): boolean {
+  if (lineCrossesWall(a, b, blockers.walls)) return false
   let x0 = a.x
   let y0 = a.y
   const x1 = b.x
@@ -194,7 +274,6 @@ export function hasLineOfSight(
     if (x0 === x1 && y0 === y1) break
     const k = key(x0, y0)
     if (blockers.terrain.has(k)) return false
-    if (blockers.buildingWall.has(k) && !blockers.entrance.has(k)) return false
     if (blockers.enemy.has(k) || blockers.ally.has(k)) return false
   }
   return true

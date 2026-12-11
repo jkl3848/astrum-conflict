@@ -232,6 +232,20 @@ describe('movement', () => {
     expect(reachableFor(s, JACK).size).toBe(0)
   })
 
+  it('building walls block movement, even for Flight units; the doorway lets units in', () => {
+    // b1 covers 8..10 x 8..10 with its doorway on the south side at (9,10).
+    let s = playing()
+    s = { ...s, units: s.units.map((u) => (u.id === EAGLE ? { ...u, pos: { x: 9, y: 7, elev: 0 } } : u)) }
+    const reach = reachableFor(s, EAGLE)
+    expect(reach.has('9,6')).toBe(true)
+    expect(reach.has('9,8')).toBe(false) // Eagle has Flight, but walls are not Terrain
+    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 9, y: 8 }).ok).toBe(false)
+
+    s = { ...s, units: s.units.map((u) => (u.id === EAGLE ? { ...u, pos: { x: 9, y: 12, elev: 0 } } : u)) }
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 9, y: 9 })
+    expect(unit(s, EAGLE).pos).toMatchObject({ x: 9, y: 9 })
+  })
+
   it('reach cells mark free vs energy squares from the anchor', () => {
     const cells = reachCellsFor(playing(), EAGLE)
     const at = (x: number, y: number) => cells.find((c) => c.x === x && c.y === y)
