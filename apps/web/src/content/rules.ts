@@ -44,18 +44,20 @@ function titleFromSlug(slug: string): string {
     .join(' ')
 }
 
-function parseFrontmatter(raw: string): { meta: Record<string, string | number>; body: string } {
-  if (!raw.startsWith('---')) return { meta: {}, body: raw }
-  const end = raw.indexOf('\n---', 3)
-  if (end < 0) return { meta: {}, body: raw }
-  const fm = raw.slice(3, end).trim()
-  const body = raw.slice(end + 4).replace(/^\r?\n/, '')
+/** Split `---` YAML frontmatter from a markdown file (tolerates a UTF-8 BOM and CRLF endings). */
+export function parseFrontmatter(input: string): { meta: Record<string, string | number>; body: string } {
+  const raw = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const match = raw.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/)
+  if (!match) return { meta: {}, body: raw }
+  const fm = match[1]
+  const body = raw.slice(match[0].length).replace(/^\n+/, '')
   const meta: Record<string, string | number> = {}
   try {
     const parsed = parseYaml(fm) as Record<string, unknown> | null
     if (parsed && typeof parsed === 'object') {
       for (const [k, v] of Object.entries(parsed)) {
         if (typeof v === 'string' || typeof v === 'number') meta[k] = v
+        else if (v instanceof Date) meta[k] = v.toISOString().slice(0, 10)
       }
     }
   } catch {

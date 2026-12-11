@@ -26,6 +26,8 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_MEASUREMENT_ID: string
   readonly VITE_RECAPTCHA_SITE_KEY: string
   readonly VITE_USE_EMULATORS: string
+  /** Set to `true` to load the header logo from Firebase Storage instead of the bundled copy. */
+  readonly VITE_REMOTE_LOGO?: string
 }
 
 interface ImportMeta {

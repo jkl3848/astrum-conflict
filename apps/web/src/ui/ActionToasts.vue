@@ -1,0 +1,120 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { useGameStore, type DiceRollView } from '../stores/game'
+
+/**
+ * Short-lived announcements for dice results, downed units and turn changes. Derived purely from
+ * store state (lastRoll, log, activeSeat) so it needs no hooks in the game store. Mirrored into an
+ * aria-live region for screen readers.
+ */
+type Tone = 'roll' | 'down' | 'turn'
+interface Toast {
+  id: number
+  tone: Tone
+  title: string
+  detail?: string
+}
+
+const store = useGameStore()
+const toasts = ref<Toast[]>([])
+const announcement = ref('')
+const timers = new Set<ReturnType<typeof setTimeout>>()
+let seq = 0
+
+function push(tone: Tone, title: string, detail?: string) {
+  const id = ++seq
+  toasts.value = [...toasts.value.slice(-2), { id, tone, title, detail }]
+  announcement.value = detail ? `${title}. ${detail}` : title
+  const t = setTimeout(() => {
+    toasts.value = toasts.value.filter((x) => x.id !== id)
+    timers.delete(t)
+  }, tone === 'roll' ? 3500 : 4500)
+  timers.add(t)
+}
+
+function describeRoll(r: DiceRollView) {
+  const faces = r.modified.length ? r.modified : r.faces
+  const parts = [`Rolled ${faces.join(' · ')}`]
+  if (r.kind === 'heal') parts.push(`${r.hits} healed`)
+  else if (r.damage) parts.push(`${r.damage} damage`)
+  else if (r.hits) parts.push(`${r.hits} ${r.hits === 1 ? 'hit' : 'hits'}`)
+  if (r.crits.length) parts.push(`${r.crits.length} crit${r.crits.length === 1 ? '' : 's'}!`)
+  return parts.join(' — ')
+}
+
+watch(
+  () => store.game?.lastRoll,
+  (roll, prev) => {
+    if (!roll || roll === prev) return
+    push('roll', `${roll.abilityName} ${roll.formula}`, describeRoll(roll))
+  },
+)
+
+// The log is newest-first; announce new "downed" entries.
+watch(
+  () => store.game?.log.length ?? 0,
+  (len, prevLen) => {
+    const log = store.game?.log
+    if (!log || len <= prevLen) return
+    for (const entry of log.slice(0, len - prevLen).reverse()) {
+      const m = entry.text.match(/^(.+?) downed\.\s*(.*)$/)
+      if (m) push('down', `${m[1]} is down!`, m[2] || undefined)
+    }
+  },
+)
+
+watch(
+  () => (store.game?.status === 'playing' ? store.game.activeSeat : null),
+  (seat, prev) => {
+    if (!seat || !prev || seat === prev) return
+    const name = store.game?.players[seat].name || `Player ${seat}`
+    push('turn', `${name}'s turn`)
+  },
+)
+
+onBeforeUnmount(() => {
+  for (const t of timers) clearTimeout(t)
+  timers.clear()
+})
+</script>
+
+<template>
+  <div class="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-col items-center gap-2 px-3">
+    <TransitionGroup name="toast">
+      <div
+        v-for="t in toasts"
+        :key="t.id"
+        class="max-w-sm rounded border-[3px] border-black px-3 py-1.5 text-center shadow-[3px_3px_0_var(--color-plum)]"
+        :class="{
+          'bg-[var(--color-paper)] text-black': t.tone === 'roll',
+          'bg-[var(--color-villain-red)] text-white': t.tone === 'down',
+          'bg-[var(--color-banner)] text-black': t.tone === 'turn',
+        }"
+      >
+        <p class="comic-title text-base leading-tight [text-shadow:none]">{{ t.title }}</p>
+        <p v-if="t.detail" class="text-xs font-semibold leading-snug">{{ t.detail }}</p>
+      </div>
+    </TransitionGroup>
+    <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
+  </div>
+</template>
+
+<style scoped>
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.toast-enter-from {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+}
+.toast-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter-active,
+  .toast-leave-active {
+    transition: none;
+  }
+}
+</style>

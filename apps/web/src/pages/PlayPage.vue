@@ -10,12 +10,16 @@ import DiceTray from '../ui/DiceTray.vue'
 import TeamPicker from '../ui/TeamPicker.vue'
 import UnitInspector from '../ui/UnitInspector.vue'
 import EpicHand from '../ui/EpicHand.vue'
+import GameLog from '../ui/GameLog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const store = useGameStore()
 const drawer = useRulesDrawer()
-const displayName = ref('Player')
+const displayName = ref(store.game?.players[store.mySeat ?? 'A'].name || 'Player A')
+watch(displayName, (name) => {
+  if (store.game) store.game.players[store.mySeat ?? 'A'].name = name.trim() || `Player ${store.mySeat ?? 'A'}`
+})
 const shareNote = ref('')
 const statusKeys: StatusId[] = ['bleed', 'slow', 'stunned', 'shield', 'stealth']
 
@@ -40,7 +44,7 @@ const turnBanner = computed(() => {
 onMounted(() => {
   if (!store.game) {
     if (route.params.code) {
-      store.createLocal('Host')
+      store.createLocal(displayName.value)
       store.game!.code = String(route.params.code).toUpperCase()
     } else {
       const c = store.createLocal(displayName.value)
@@ -61,7 +65,7 @@ watch(
   () => route.params.code,
   (c) => {
     if (c && store.game && store.game.code !== String(c).toUpperCase()) {
-      store.createLocal('Host')
+      store.createLocal(displayName.value)
       store.game!.code = String(c).toUpperCase()
     }
   },
@@ -93,7 +97,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
 <template>
   <div
     class="play-shell flex min-h-0 flex-1 flex-col"
-    :class="store.game?.status === 'lobby' ? 'overflow-auto' : 'h-full overflow-hidden'"
+    :class="store.game?.status === 'lobby' ? 'overflow-auto' : 'lg:h-full lg:overflow-hidden'"
   >
     <RulesDrawer />
 
@@ -230,8 +234,8 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
         </div>
       </header>
 
-      <div class="grid min-h-0 flex-1 lg:grid-cols-[13rem_minmax(0,1fr)_22rem]">
-        <aside class="max-h-[calc(100dvh-8rem)] space-y-2 overflow-y-auto border-r border-black/40 p-2">
+      <div class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[13rem_minmax(0,1fr)_22rem]">
+        <aside class="order-3 grid grid-cols-2 content-start gap-2 border-black/40 p-2 sm:grid-cols-3 lg:order-none lg:block lg:max-h-[calc(100dvh-8rem)] lg:space-y-2 lg:overflow-y-auto lg:border-r">
           <div
             v-if="store.game.status === 'setup'"
             class="rounded border-2 border-black/50 bg-black/35 p-2 text-xs text-white/80"
@@ -285,11 +289,11 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           </div>
         </aside>
 
-        <div class="relative min-h-[28rem]">
+        <div class="relative order-1 h-[65dvh] min-h-[20rem] lg:order-none lg:h-auto lg:min-h-[28rem]">
           <GameBoard />
         </div>
 
-        <aside class="flex min-h-0 flex-col gap-2 overflow-y-auto border-l border-black/40 p-2">
+        <aside class="order-2 flex min-h-0 flex-col gap-2 border-black/40 p-2 lg:order-none lg:overflow-y-auto lg:border-l">
           <div v-if="store.game.status === 'setup'" class="ink-panel p-4">
             <h3 class="comic-title text-lg">Building setup</h3>
             <p class="mt-1 text-sm text-white/70">
@@ -327,12 +331,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           <EpicHand v-if="store.game.status === 'playing'" seat="A" />
           <EpicHand v-if="store.game.status === 'playing'" seat="B" />
           <DiceTray />
-          <div class="ink-panel max-h-40 overflow-y-auto p-3">
-            <h3 class="comic-title text-lg">Log</h3>
-            <ul class="mt-2 space-y-1 text-xs text-white/80">
-              <li v-for="l in store.game.log" :key="l.id">{{ l.text }}</li>
-            </ul>
-          </div>
+          <GameLog />
         </aside>
       </div>
     </template>

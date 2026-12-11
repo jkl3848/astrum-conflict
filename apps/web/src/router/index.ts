@@ -1,4 +1,9 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+
+// Dev-only pages; `import.meta.env.DEV` is false in production builds, so these are tree-shaken out.
+const devRoutes: RouteRecordRaw[] = import.meta.env.DEV
+  ? [{ path: '/proof', name: 'proof', component: () => import('../pages/ProofPage.vue') }]
+  : []
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -9,7 +14,8 @@ export const router = createRouter({
     { path: '/changelog', name: 'changelog', component: () => import('../pages/ChangelogPage.vue') },
     { path: '/play/:code?', name: 'play', component: () => import('../pages/PlayPage.vue') },
     { path: '/join', name: 'join', component: () => import('../pages/JoinPage.vue') },
-    { path: '/proof', name: 'proof', component: () => import('../pages/ProofPage.vue') },
+    ...devRoutes,
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
   scrollBehavior(to) {
     if (to.hash) return { el: to.hash, behavior: 'smooth' }

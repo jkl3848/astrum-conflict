@@ -6,6 +6,7 @@ import BoardGrid from './BoardGrid.vue'
 import BoardControls from './BoardControls.vue'
 import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
+import ActionToasts from '../ui/ActionToasts.vue'
 import { getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
@@ -65,9 +66,10 @@ function onBuilding(id: string) {
   if (store.game?.status === 'setup') store.selectBuilding(id)
 }
 
-const camDist = 22
+// Initial pose only; BoardControls refits the board to the canvas once it has a size.
+const camDist = 30
 const camPolar = 0.88
-const camAzimuth = Math.PI / 4
+const camAzimuth = (5 * Math.PI) / 4
 const camPos: [number, number, number] = [
   BOARD_CENTER + camDist * Math.sin(camPolar) * Math.sin(camAzimuth),
   camDist * Math.cos(camPolar),
@@ -77,7 +79,7 @@ const camPos: [number, number, number] = [
 
 <template>
   <div
-    class="board-stage relative h-full min-h-[28rem] w-full overflow-hidden rounded-none border-4 border-black bg-[#9aa7b3]"
+    class="board-stage relative h-full min-h-[20rem] w-full lg:min-h-[28rem] overflow-hidden rounded-none border-4 border-black bg-[#9aa7b3]"
     :class="reachable.length || setup ? 'cursor-pointer' : 'cursor-grab'"
   >
     <TresCanvas clear-color="#9aa7b3" shadows>
@@ -107,6 +109,7 @@ const camPos: [number, number, number] = [
         @select="store.selectUnit(u.id)"
       />
     </TresCanvas>
+    <ActionToasts />
     <p class="pointer-events-none absolute bottom-2 left-3 right-3 rounded bg-black/70 px-2 py-1 text-[11px] uppercase tracking-wide text-white/90">
       {{ hint }}
       <span class="mt-0.5 block normal-case tracking-normal text-white/70">

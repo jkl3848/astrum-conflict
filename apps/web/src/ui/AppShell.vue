@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { contentVersion } from '@astrum/game'
 import { useAuthStore } from '../stores/auth'
@@ -8,7 +8,11 @@ import GameLogo from './GameLogo.vue'
 const auth = useAuthStore()
 const route = useRoute()
 const isPlay = computed(() => route.name === 'play')
-onMounted(() => auth.init())
+// Only pages with online features need Firebase; elsewhere skip loading the SDK entirely.
+const needsAuth = computed(() => route.name === 'play' || route.name === 'join')
+watch(needsAuth, (need) => {
+  if (need) void auth.init()
+}, { immediate: true })
 
 const primaryLinks = [
   { to: '/play', label: 'Create Game' },
@@ -19,7 +23,7 @@ const primaryLinks = [
 </script>
 
 <template>
-  <div class="flex min-h-dvh flex-col" :class="isPlay ? 'h-dvh overflow-hidden' : 'min-h-screen'">
+  <div class="flex min-h-dvh flex-col" :class="isPlay ? 'lg:h-dvh lg:overflow-hidden' : 'min-h-screen'">
     <header class="sticky top-0 z-40 border-b-4 border-black bg-[rgba(11,11,12,0.92)] backdrop-blur">
       <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 md:gap-4">
         <GameLogo max-height-class="max-h-10 md:max-h-12" priority="eager" />

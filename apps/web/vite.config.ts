@@ -17,6 +17,23 @@ export default defineConfig({
       allow: [fileURLToPath(new URL('../..', import.meta.url))],
     },
   },
+  build: {
+    // three.js alone is ~690 kB minified (TresJS registers the whole THREE namespace), and it is
+    // only loaded on the play page; warn if anything grows beyond that.
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        // Keep the 3D stack out of the PlayPage chunk so it caches independently of app code.
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (/node_modules[\\/]three[\\/]/.test(id)) return 'three'
+          if (/node_modules[\\/](@tresjs|camera-controls|three-stdlib|troika-[^\\/]+|postprocessing)[\\/]/.test(id)) return 'tres'
+          if (/node_modules[\\/](vue|@vue|vue-router|pinia)[\\/]/.test(id)) return 'vue'
+          return undefined
+        },
+      },
+    },
+  },
   optimizeDeps: {
     exclude: ['@astrum/game'],
   },
