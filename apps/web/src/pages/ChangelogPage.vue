@@ -12,10 +12,10 @@ const md = new MarkdownIt()
     <article v-for="c in changelog" :key="c.version" class="ink-panel mt-6 p-5">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="comic-title text-2xl text-[var(--color-teal)]">v{{ c.version }}</h2>
-        <span class="text-xs text-white/50">{{ c.date }}</span>
+        <time class="text-xs text-white/50" :datetime="c.date">{{ c.date }}</time>
       </div>
-      <p class="mt-2 comic-title text-lg">{{ c.headline }}</p>
-      <div class="mt-3 text-sm leading-relaxed" v-html="md.render(c.body)" />
+      <p v-if="c.headline" class="mt-2 comic-title text-lg">{{ c.headline }}</p>
+      <div class="md-body mt-3 text-sm leading-relaxed" v-html="md.render(c.body)" />
     </article>
   </div>
 </template>
