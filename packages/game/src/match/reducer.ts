@@ -1,9 +1,17 @@
-import { gameConstants, getCharacter, getEpic, getUpgrade } from '../content/bundle.js'
+import { gameConstants, getCharacter, getEpic } from '../content/bundle.js'
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
-import { deriveUnitStats } from '../engine/stats.js'
-import type { Ability, Faction, TeamList, Upgrade, UnitState } from '../types.js'
+import type { Ability, Faction, StatusId, TeamList, UnitState } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
-import { cellKey, clampCell, defaultBuildings, diceFormula, otherSeat, placementError, type SeatId } from './board.js'
+import {
+  cellKey,
+  clampCell,
+  defaultBuildings,
+  diceFormula,
+  otherSeat,
+  placementError,
+  type SeatId,
+} from './board.js'
+import { abilityNeedsTarget, unitAbilities, unitTraits } from './rules.js'
 import {
   canActWith,
   canPlayEpicNow,
@@ -11,9 +19,12 @@ import {
   findUnit,
   hasReadyUnit,
   reachableFor,
+  targetingError,
 } from './selectors.js'
 import { epicDeckForList, placeList, sampleLists, unitEliminationPoints } from './setup.js'
-import { clonePlain, type MatchState } from './state.js'
+import { clonePlain, type DiceRollView, type MatchState } from './state.js'
+
+export { unitAbilities } from './rules.js'
 
 /**
  * Side-effect sources injected into the reducer so it stays pure and deterministic.
@@ -74,6 +85,9 @@ const TURN_ACTIONS: readonly MatchActionType[] = [
   'moveUnit',
   'useAbility',
   'rollAttack',
+  'rerollDice',
+  'resolveRoll',
+  'defend',
   'endActivation',
   'playEpic',
 ]
@@ -145,7 +159,13 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
     case 'moveUnit':
       return moveUnit(tx, action.unitId, action.x, action.y)
     case 'useAbility':
-      return useAbility(tx, action.unitId, action.abilityId)
+      return useAbility(tx, action.unitId, action.abilityId, action.targetUnitId ?? null)
+    case 'rerollDice':
+      return rerollDice(tx, action.indices)
+    case 'resolveRoll':
+      return resolveRoll(tx)
+    case 'defend':
+      return defend(tx, action.unitId)
     case 'rollAttack':
       return rollAttack(tx, action.unitId, action.dice, action.modifier ?? 0)
     case 'endActivation':
@@ -156,13 +176,8 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return drawEpic(tx, action.seat)
     case 'adjustStat':
       return adjustStat(tx, action.unitId, action.stat, action.delta)
-    case 'toggleStatus': {
-      const u = findUnit(tx.s, action.unitId)
-      if (!u) return 'Unknown unit.'
-      if (u.statuses[action.status]) delete u.statuses[action.status]
-      else u.statuses[action.status] = 1
-      return
-    }
+    case 'toggleStatus':
+      return toggleStatus(tx, action.unitId, action.status)
     default: {
       const never: never = action
       return `Unknown action ${(never as { type: string }).type}`
@@ -325,6 +340,10 @@ function confirmSetup(tx: Tx): HandlerResult {
   tx.events.push({ type: 'setupConfirmed' })
 }
 
+function playerLabel(s: MatchState, seat: SeatId): string {
+  return s.players[seat].name || `Player ${seat}`
+}
+
 // ---------------------------------------------------------------------------
 // Activation
 
@@ -333,17 +352,34 @@ function beginActivation(tx: Tx, u: UnitState) {
   tx.s.activation = {
     unitId: u.id,
     origin: { x: u.pos.x, y: u.pos.y },
-    freeBudget: u.freeMoveRemaining,
+    // Slow: cannot take free movement.
+    freeBudget: u.statuses.slow ? 0 : u.freeMoveRemaining,
     energyBudget: u.energy,
     abilityEnergySpent: 0,
   }
   tx.events.push({ type: 'activationBegan', unitId: u.id })
 }
 
+/** Spend energy on something other than movement during the unit's activation. */
+function spendActionEnergy(tx: Tx, u: UnitState, amount: number) {
+  beginActivation(tx, u)
+  tx.s.activation!.abilityEnergySpent += amount
+  u.energy -= amount
+}
+
+function rejectIfRollPending(tx: Tx): string | undefined {
+  if (tx.s.lastRoll?.pending) {
+    log(tx, 'Reroll or apply the current roll first.')
+    return 'A roll is waiting to be resolved.'
+  }
+}
+
 function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   const s = tx.s
   const u = findUnit(s, unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
+  const pendingErr = rejectIfRollPending(tx)
+  if (pendingErr) return pendingErr
   const sx = clampCell(x)
   const sy = clampCell(y)
   if (sx === u.pos.x && sy === u.pos.y) return 'Unit is already there.'
@@ -368,39 +404,60 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   tx.events.push({ type: 'unitMoved', unitId: u.id, x: sx, y: sy, freeUsed, energyUsed })
 }
 
-function upgradesOf(u: UnitState): Upgrade[] {
-  return u.upgradeIds.map((id) => getUpgrade(id)).filter((up): up is Upgrade => Boolean(up))
-}
-
-/** Abilities a unit has after upgrades. */
-export function unitAbilities(u: UnitState): Ability[] {
-  const c = getCharacter(u.characterId)
-  return c ? deriveUnitStats(c, upgradesOf(u)).abilities : []
-}
-
-function useAbility(tx: Tx, unitId: string, abilityId: string): HandlerResult {
+function useAbility(tx: Tx, unitId: string, abilityId: string, targetUnitId: string | null): HandlerResult {
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
   const ability = unitAbilities(u).find((a) => a.id === abilityId)
   if (!ability) return `Unit has no ability ${abilityId}.`
-  return resolveAbility(tx, u, ability)
+  return resolveAbility(tx, u, ability, targetUnitId)
 }
 
 function rollAttack(tx: Tx, unitId: string, dice: number, modifier: number): HandlerResult {
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
-  return resolveAbility(tx, u, {
-    id: 'basic-roll',
-    name: 'Attack',
-    kind: 'ranged',
-    dice,
-    energy: 0,
-    range: { min: 0, max: 0 },
-    modifier,
-  })
+  // Generic untargeted roll for effects the engine does not model; never applies damage.
+  return resolveAbility(
+    tx,
+    u,
+    { id: 'basic-roll', name: 'Attack', kind: 'ranged', dice, energy: 0, range: { min: 0, max: 0 }, modifier },
+    null,
+    { untargeted: true },
+  )
 }
 
-function resolveAbility(tx: Tx, u: UnitState, ability: Ability): HandlerResult {
+function critIndices(faces: number[]): number[] {
+  return faces.map((f, i) => (f === 6 ? i : -1)).filter((i) => i >= 0)
+}
+
+/** Recompute hits/damage for a roll's current faces. */
+function scoreRoll(roll: DiceRollView): void {
+  if (roll.kind === 'heal') {
+    const healed = resolveHealDice({ faces: roll.faces, constants: gameConstants })
+    roll.modified = roll.faces.map((f) => f + roll.modifier)
+    roll.hits = healed
+    roll.damage = healed
+    roll.crits = critIndices(roll.faces)
+    return
+  }
+  const result = resolveAttackDice({
+    faces: roll.faces,
+    modifier: roll.modifier,
+    defense: roll.defense ?? 3,
+    armor: roll.armor ?? 0,
+  })
+  roll.modified = result.modified
+  roll.hits = result.hits
+  roll.damage = result.suggestedDamage
+  roll.crits = result.crits
+}
+
+function resolveAbility(
+  tx: Tx,
+  u: UnitState,
+  ability: Ability,
+  targetUnitId: string | null,
+  opts: { untargeted?: boolean } = {},
+): HandlerResult {
   const s = tx.s
   if (!canActWith(s, u)) {
     if (u.seat !== s.activeSeat) log(tx, `It is ${s.activeSeat}'s activation.`)
@@ -408,52 +465,175 @@ function resolveAbility(tx: Tx, u: UnitState, ability: Ability): HandlerResult {
     else if (u.activated) log(tx, 'That unit has already activated this round.')
     return 'That unit cannot act now.'
   }
+  const pendingErr = rejectIfRollPending(tx)
+  if (pendingErr) return pendingErr
   if (u.energy < ability.energy) {
     log(tx, `Not enough energy for ${ability.name} (need ${ability.energy}).`)
     return 'Not enough energy.'
   }
-  beginActivation(tx, u)
-  s.activation!.abilityEnergySpent += ability.energy
-  u.energy -= ability.energy
-  const modifier = ability.modifier ?? 0
-  const formula = diceFormula(ability.dice, modifier)
-  const base = { modifier, formula, abilityName: ability.name, energySpent: ability.energy, kind: ability.kind }
-  if (ability.dice <= 0) {
-    s.lastRoll = { ...base, faces: [], modified: [], hits: 0, damage: 0, crits: [] }
-    log(tx, `${getCharacter(u.characterId)?.name} used ${ability.name} (−${ability.energy} EN).`)
-  } else {
-    const faces = rollD6(ability.dice, tx.ctx.rng)
-    if (ability.kind === 'heal') {
-      const healed = resolveHealDice({ faces, constants: gameConstants })
-      s.lastRoll = {
-        ...base,
-        faces,
-        modified: faces.map((f) => f + modifier),
-        hits: healed,
-        damage: healed,
-        crits: faces.map((f, i) => (f === 6 ? i : -1)).filter((i) => i >= 0),
-      }
-      log(tx, `${ability.name} ${formula}: [${faces.join(', ')}] → ${healed} heal successes (−${ability.energy} EN)`)
-    } else {
-      // Defense 3 is a placeholder until targeting exists (preserved from the original store).
-      const result = resolveAttackDice({ faces, modifier, defense: 3 })
-      s.lastRoll = {
-        ...base,
-        faces,
-        modified: result.modified,
-        hits: result.hits,
-        damage: result.suggestedDamage,
-        crits: result.crits,
-      }
-      log(tx, `${ability.name} ${formula}: [${faces.join(', ')}] (−${ability.energy} EN)`)
+  let target: UnitState | null = null
+  if (!opts.untargeted && abilityNeedsTarget(ability)) {
+    target = findUnit(s, targetUnitId)
+    const reason = target ? targetingError(s, u, ability, target) : `Choose a target for ${ability.name}.`
+    if (reason) {
+      log(tx, reason)
+      return reason
     }
   }
+  spendActionEnergy(tx, u, ability.energy)
+  const isAttack = ability.kind === 'melee' || ability.kind === 'ranged'
+  // Stealth: "When this unit makes an attack, remove this token."
+  if (isAttack && !opts.untargeted && u.statuses.stealth) {
+    delete u.statuses.stealth
+    log(tx, `${charName(u)} attacks and loses Stealth.`)
+  }
+  const modifier = ability.modifier ?? 0
+  const formula = diceFormula(ability.dice, modifier)
+  const base = {
+    modifier,
+    formula,
+    abilityName: ability.name,
+    energySpent: ability.energy,
+    kind: ability.kind,
+    unitId: u.id,
+    abilityId: ability.id,
+    targetUnitId: target?.id ?? null,
+  }
+  if (ability.dice <= 0) {
+    s.lastRoll = { ...base, faces: [], modified: [], hits: 0, damage: 0, crits: [] }
+    log(tx, `${charName(u)} used ${ability.name} (−${ability.energy} EN).`)
+    tx.events.push({ type: 'diceRolled', unitId: u.id, roll: s.lastRoll })
+    return
+  }
+  const faces = rollD6(ability.dice, tx.ctx.rng)
+  const roll: DiceRollView = { ...base, faces, modified: [], hits: 0, damage: 0, crits: [] }
+  if (isAttack) {
+    if (target) {
+      let defense = target.defense
+      // Shield: spent when declared the target of an attack for +1 Defense. The engine
+      // always spends it (it can only help the defender).
+      if (target.statuses.shield) {
+        delete target.statuses.shield
+        defense += 1
+        log(tx, `${charName(target)} spends Shield (+1 Defense).`)
+      }
+      roll.defense = defense
+      roll.armor = unitTraits(target).armor
+    } else {
+      roll.defense = 3 // untargeted generic roll: reference Defense only
+    }
+  }
+  scoreRoll(roll)
+  roll.pending = Boolean(target)
+  roll.rerolls = 0
+  s.lastRoll = roll
+  const vs = target ? ` vs ${charName(target)}` : ''
+  const outcome = target
+    ? ability.kind === 'heal'
+      ? ` → ${roll.damage} heal`
+      : ` → ${roll.hits} hit${roll.hits === 1 ? '' : 's'}${roll.armor ? `, −${roll.armor} armor` : ''} = ${roll.damage} damage (Def ${roll.defense})`
+    : ability.kind === 'heal'
+      ? ` → ${roll.damage} heal successes`
+      : ''
+  log(tx, `${ability.name}${vs} ${formula}: [${faces.join(', ')}]${outcome} (−${ability.energy} EN)`)
   tx.events.push({ type: 'diceRolled', unitId: u.id, roll: s.lastRoll })
+  if (roll.pending && !canAffordReroll(u)) return resolveRoll(tx)
+}
+
+function canAffordReroll(u: UnitState): boolean {
+  return u.energy >= gameConstants.rerollEnergyCost
+}
+
+/** Rules 11-combat "Reroll": after an attack roll, reroll any dice for 1 Energy per die. */
+function rerollDice(tx: Tx, indices: number[]): HandlerResult {
+  const s = tx.s
+  const roll = s.lastRoll
+  if (!roll?.pending) return 'There is no roll to reroll.'
+  const u = findUnit(s, roll.unitId)
+  if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
+  const unique = [...new Set(indices)]
+  if (!unique.length) return 'Choose dice to reroll.'
+  if (unique.some((i) => !Number.isInteger(i) || i < 0 || i >= roll.faces.length)) return 'Invalid die index.'
+  const cost = unique.length * gameConstants.rerollEnergyCost
+  if (u.energy < cost) {
+    log(tx, `Not enough energy to reroll ${unique.length} ${unique.length === 1 ? 'die' : 'dice'} (need ${cost}).`)
+    return 'Not enough energy.'
+  }
+  spendActionEnergy(tx, u, cost)
+  const fresh = rollD6(unique.length, tx.ctx.rng)
+  const before = unique.map((i) => roll.faces[i])
+  unique.forEach((i, n) => {
+    roll.faces[i] = fresh[n]
+  })
+  roll.rerolls = (roll.rerolls ?? 0) + unique.length
+  roll.energySpent += cost
+  scoreRoll(roll)
+  log(
+    tx,
+    `${charName(u)} rerolled [${before.join(', ')}] → [${fresh.join(', ')}] (−${cost} EN): ${roll.kind === 'heal' ? `${roll.damage} heal` : `${roll.damage} damage`}`,
+  )
+  tx.events.push({ type: 'diceRerolled', unitId: u.id, indices: unique, roll: clonePlain(roll) })
+  if (!canAffordReroll(u)) return resolveRoll(tx)
+}
+
+/** Apply the pending roll's damage or healing to its target. */
+function resolveRoll(tx: Tx): HandlerResult {
+  const s = tx.s
+  const roll = s.lastRoll
+  if (!roll?.pending) return 'There is no roll to resolve.'
+  roll.pending = false
+  const source = findUnit(s, roll.unitId)
+  const target = findUnit(s, roll.targetUnitId)
+  if (!target || target.downed) return
+  if (roll.kind === 'heal') {
+    // Units cannot heal above their maximum HP (13-healing).
+    const before = target.hp
+    target.hp = Math.min(target.maxHp, target.hp + roll.damage)
+    const amount = target.hp - before
+    log(tx, `${charName(target)} heals ${amount} (${target.hp}/${target.maxHp} HP).`)
+    tx.events.push({ type: 'unitHealed', unitId: target.id, sourceUnitId: roll.unitId ?? '', amount, hp: target.hp })
+    return
+  }
+  const dealt = Math.min(target.hp, roll.damage)
+  target.hp -= dealt
+  log(
+    tx,
+    dealt
+      ? `${charName(target)} takes ${dealt} damage (${target.hp}/${target.maxHp} HP).`
+      : `${source ? charName(source) : 'The attack'} deals no damage to ${charName(target)}.`,
+  )
+  tx.events.push({ type: 'unitDamaged', unitId: target.id, sourceUnitId: roll.unitId ?? null, damage: dealt, hp: target.hp, cause: 'attack' })
+  if (target.hp === 0) downUnit(tx, target)
+}
+
+/** Defensive Action (08-unit-actions): spend Energy to gain 1 Shield; ends the turn. */
+function defend(tx: Tx, unitId: string): HandlerResult {
+  const s = tx.s
+  const u = findUnit(s, unitId)
+  if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
+  const pendingErr = rejectIfRollPending(tx)
+  if (pendingErr) return pendingErr
+  const cost = gameConstants.defendEnergyCost
+  if (u.energy < cost) {
+    log(tx, `Not enough energy to Defend (need ${cost}).`)
+    return 'Not enough energy.'
+  }
+  if (u.statuses.shield) {
+    log(tx, `${charName(u)} already has a Shield (max 1).`)
+    return 'Already shielded.'
+  }
+  spendActionEnergy(tx, u, cost)
+  u.statuses.shield = 1
+  log(tx, `${charName(u)} defends: +1 Shield (−${cost} EN).`)
+  tx.events.push({ type: 'unitDefended', unitId: u.id })
+  return endActivation(tx, u.id)
 }
 
 function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
   const s = tx.s
   if (s.status !== 'playing') return 'The match is not in play.'
+  const pendingErr = rejectIfRollPending(tx)
+  if (pendingErr) return pendingErr
   const selected = findUnit(s, selectedUnitId)
   const acting =
     findUnit(s, s.activation?.unitId) ?? (selected && canActWith(s, selected) ? selected : null)
@@ -466,28 +646,32 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
   s.activation = null
   const name = charName(acting)
   const other = otherSeat(s.activeSeat)
-  let next: SeatId = other
-  let newRound = false
-  if (hasReadyUnit(s, other)) {
-    next = other
-  } else if (hasReadyUnit(s, s.activeSeat)) {
-    next = s.activeSeat
-  } else {
-    for (const unit of s.units) {
-      if (unit.downed) continue
-      unit.activated = false
-      unit.energy = unit.maxEnergy
-      unit.freeMoveRemaining = gameConstants.freeMovement
-    }
-    s.round += 1
-    s.phase = 'action'
-    next = other
-    newRound = true
-    log(tx, `${name} finished. Round ${s.round} — Recovery complete.`)
+  if (hasReadyUnit(s, other) || hasReadyUnit(s, s.activeSeat)) {
+    const next = hasReadyUnit(s, other) ? other : s.activeSeat
+    s.activeSeat = next
+    log(tx, `${name} activated. ${playerLabel(s, next)}'s turn — one unit.`)
+    tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: next, newRound: false })
+    return
   }
-  s.activeSeat = next
-  log(tx, `${name} activated. ${s.players[next].name || `Player ${next}`}'s turn — one unit.`)
-  tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: next, newRound })
+  for (const unit of s.units) {
+    if (unit.downed) continue
+    unit.activated = false
+    unit.energy = unit.maxEnergy
+    unit.freeMoveRemaining = gameConstants.freeMovement
+  }
+  s.round += 1
+  s.phase = 'action'
+  s.activeSeat = other
+  log(tx, `${name} finished. Round ${s.round} — Recovery complete.`)
+  log(tx, `${name} activated. ${playerLabel(s, other)}'s turn — one unit.`)
+  tx.events.push({ type: 'activationEnded', unitId: acting.id, nextSeat: other, newRound: true })
+}
+
+// ---------------------------------------------------------------------------
+// Statuses
+
+function isImmune(u: UnitState, status: StatusId): boolean {
+  return unitTraits(u).immune.includes(status)
 }
 
 // ---------------------------------------------------------------------------
@@ -549,7 +733,8 @@ function playEpic(tx: Tx, cardId: string, targetUnitId: string | null): HandlerR
   }
   target.activated = false
   target.exhausted = []
-  target.energy = target.maxEnergy
+  // Stunned: cannot gain Energy.
+  target.energy = target.statuses.stunned ? 0 : target.maxEnergy
   target.freeMoveRemaining = gameConstants.freeMovement
   zone.hand.splice(idx, 1)
   zone.discard.push(cardId)
@@ -558,7 +743,7 @@ function playEpic(tx: Tx, cardId: string, targetUnitId: string | null): HandlerR
 }
 
 // ---------------------------------------------------------------------------
-// Manual trackers
+// Manual trackers (for card effects the engine does not implement)
 
 function adjustStat(tx: Tx, unitId: string, stat: 'hp' | 'energy', delta: number): HandlerResult {
   const u = findUnit(tx.s, unitId)
@@ -566,21 +751,55 @@ function adjustStat(tx: Tx, unitId: string, stat: 'hp' | 'energy', delta: number
   if (stat === 'hp') {
     const wasDown = u.downed
     u.hp = Math.max(0, Math.min(u.maxHp, u.hp + delta))
-    if (u.hp === 0) u.downed = true
-    if (u.hp > 0) u.downed = false
-    if (!wasDown && u.downed) {
-      awardElimination(tx, u)
-      drawEpic(tx, u.seat)
+    if (u.hp > 0 && wasDown) {
+      // Raised by a card effect (e.g. "raise a Downed ally"). Its points stay scored.
+      u.downed = false
+      log(tx, `${charName(u)} is back up (${u.hp} HP).`)
     }
+    if (u.hp === 0 && !wasDown) downUnit(tx, u)
   } else {
+    // Stunned: cannot gain Energy.
+    if (delta > 0 && u.statuses.stunned) {
+      log(tx, `${charName(u)} is Stunned and cannot gain Energy.`)
+      return 'Stunned units cannot gain Energy.'
+    }
     u.energy = Math.max(0, Math.min(u.maxEnergy, u.energy + delta))
   }
 }
 
-function awardElimination(tx: Tx, u: UnitState) {
-  const pts = unitEliminationPoints(u)
+function toggleStatus(tx: Tx, unitId: string, status: StatusId): HandlerResult {
+  const u = findUnit(tx.s, unitId)
+  if (!u) return 'Unknown unit.'
+  if (u.statuses[status]) {
+    delete u.statuses[status]
+    return
+  }
+  if (isImmune(u, status)) {
+    log(tx, `${charName(u)} is immune to ${status}.`)
+    return `Unit is immune to ${status}.`
+  }
+  u.statuses[status] = 1
+  // Stunned: remove all Energy.
+  if (status === 'stunned') u.energy = 0
+}
+
+/**
+ * A unit reached 0 HP (14-downed). The opponent scores its point value the first time only
+ * (06-winning), and its controller draws an Epic Card (05-epic-cards).
+ */
+function downUnit(tx: Tx, u: UnitState) {
+  u.hp = 0
+  u.downed = true
   const other = otherSeat(u.seat)
-  tx.s.scores[other] += pts
-  log(tx, `${charName(u)} downed. ${other} scores ${pts} pts.`)
-  tx.events.push({ type: 'unitDowned', unitId: u.id, scoringSeat: other, points: pts })
+  if (u.eliminationScored) {
+    log(tx, `${charName(u)} downed again (points already scored).`)
+    tx.events.push({ type: 'unitDowned', unitId: u.id, scoringSeat: other, points: 0 })
+  } else {
+    u.eliminationScored = true
+    const pts = unitEliminationPoints(u)
+    tx.s.scores[other] += pts
+    log(tx, `${charName(u)} downed. ${other} scores ${pts} pts.`)
+    tx.events.push({ type: 'unitDowned', unitId: u.id, scoringSeat: other, points: pts })
+  }
+  drawEpic(tx, u.seat)
 }

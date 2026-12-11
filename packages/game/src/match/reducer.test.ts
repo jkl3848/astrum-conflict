@@ -3,6 +3,7 @@ import { gameConstants } from '../content/bundle.js'
 import type { MatchAction } from './actions.js'
 import { applyAction, type ApplyResult, type MatchContext } from './reducer.js'
 import {
+  abilityTargets,
   canPlayEpicNow,
   canSeeEpicHand,
   canStart,
@@ -13,6 +14,7 @@ import {
 import { placementError, DEFAULT_BUILDINGS } from './board.js'
 import { sampleLists } from './setup.js'
 import { createMatchState, type MatchState } from './state.js'
+import type { UnitState } from '../types.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -79,6 +81,21 @@ const EAGLE = 'A-eagle-0'
 const JACK = 'A-mountain-jack-1'
 const DIVINITY = 'A-divinity-2'
 const WOLFFE = 'B-wolffe-0'
+
+/** Move units directly (test setup), e.g. `placeAt(s, [WOLFFE, 0, 2])`. */
+function placeAt(s: MatchState, ...moves: [string, number, number][]): MatchState {
+  return {
+    ...s,
+    units: s.units.map((u) => {
+      const m = moves.find(([id]) => id === u.id)
+      return m ? { ...u, pos: { x: m[1], y: m[2], elev: 0 } } : u
+    }),
+  }
+}
+
+function patchUnit(s: MatchState, id: string, patch: Partial<UnitState>): MatchState {
+  return { ...s, units: s.units.map((u) => (u.id === id ? { ...u, ...patch } : u)) }
+}
 
 function unit(s: MatchState, id: string) {
   const u = findUnit(s, id)
@@ -257,15 +274,18 @@ describe('movement', () => {
 
 describe('abilities', () => {
   it('spends energy, begins the activation and rolls with the injected RNG', () => {
-    // Eagle basic-attack: 2 dice, 2 energy. 0.99 -> 6 (crit), 0.0 -> 1 (miss vs defense 3).
-    const s = ok(playing(), { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack' }, makeCtx({ rng: sequenceRng([0.99, 0.0]) }))
+    // Eagle basic-attack: melee 2 dice, 2 energy. 0.99 -> 6 (crit), 0.0 -> 1 (miss vs Wolffe's Defense 3).
+    const s0 = placeAt(playing(), [WOLFFE, 0, 2])
+    const s = ok(s0, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0.99, 0.0]) }))
     expect(unit(s, EAGLE).energy).toBe(4)
     expect(s.activation).toMatchObject({ unitId: EAGLE, abilityEnergySpent: 2 })
-    expect(s.lastRoll).toMatchObject({ faces: [6, 1], hits: 1, damage: 1, crits: [0], formula: '2d6', energySpent: 2 })
+    expect(s.lastRoll).toMatchObject({ faces: [6, 1], hits: 1, damage: 1, crits: [0], formula: '2d6', energySpent: 2, defense: 3, pending: true })
   })
 
   it('ability energy reduces the movement energy budget for the activation', () => {
-    let s = ok(playing(), { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack' })
+    let s = placeAt(playing(), [WOLFFE, 1, 1])
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE })
+    s = ok(s, { type: 'resolveRoll' })
     // budget now 2 free + (6 - 2) energy = 6
     expect(reachableFor(s, EAGLE).has('0,6')).toBe(true)
     expect(reachableFor(s, EAGLE).has('0,7')).toBe(false)
@@ -273,27 +293,33 @@ describe('abilities', () => {
     expect(unit(s, EAGLE)).toMatchObject({ energy: 0, freeMoveRemaining: 0 })
   })
 
-  it('heal abilities count successes above the heal threshold', () => {
+  it('heal abilities count successes above the heal threshold and heal the target', () => {
     // Divinity grace: heal, 2 dice, 4 energy. 0.5 -> 4, 0.2 -> 2 (threshold 2 => one success)
-    const s = ok(playing(), { type: 'useAbility', unitId: DIVINITY, abilityId: 'grace' }, makeCtx({ rng: sequenceRng([0.5, 0.2]) }))
-    expect(s.lastRoll).toMatchObject({ kind: 'heal', faces: [4, 2], hits: 1, damage: 1 })
+    let s = patchUnit(playing(), JACK, { hp: 3 })
+    s = ok(s, { type: 'useAbility', unitId: DIVINITY, abilityId: 'grace', targetUnitId: JACK }, makeCtx({ rng: sequenceRng([0.5, 0.2]) }))
+    expect(s.lastRoll).toMatchObject({ kind: 'heal', faces: [4, 2], hits: 1, damage: 1, pending: true })
     expect(unit(s, DIVINITY).energy).toBe(2)
+    const res = apply(s, { type: 'resolveRoll' })
+    expect(res.ok).toBe(true)
+    expect(unit(res.state, JACK).hp).toBe(4)
+    expect(res.events).toContainEqual({ type: 'unitHealed', unitId: JACK, sourceUnitId: DIVINITY, amount: 1, hp: 4 })
   })
 
   it('rejects abilities the unit cannot afford, and unknown abilities', () => {
-    let s = playing()
+    let s = placeAt(playing(), [WOLFFE, 0, 2])
     s = ok(s, { type: 'adjustStat', unitId: EAGLE, stat: 'energy', delta: -5 })
-    const res = apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack' })
+    const res = apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE })
     expect(res.ok).toBe(false)
     expect(res.state.log[0].text).toMatch(/Not enough energy for .* \(need 2\)/)
     expect(res.state.activation).toBeNull()
     expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'nope' }).ok).toBe(false)
   })
 
-  it('rollAttack rolls without spending energy', () => {
+  it('rollAttack rolls without spending energy or targeting', () => {
     const s = ok(playing(), { type: 'rollAttack', unitId: EAGLE, dice: 3, modifier: 1 })
     expect(s.lastRoll?.faces).toHaveLength(3)
     expect(s.lastRoll?.formula).toBe('3d6+1')
+    expect(s.lastRoll?.pending).toBe(false)
     expect(unit(s, EAGLE).energy).toBe(6)
   })
 })
@@ -331,9 +357,8 @@ describe('activation alternation', () => {
 
   it('keeps the same seat active when the other seat has no ready units', () => {
     let s = playing()
-    for (const id of ['B-wolffe-0', 'B-blaze-1', 'B-siphon-2']) {
-      s = ok(s, { type: 'adjustStat', unitId: id, stat: 'hp', delta: -99 })
-    }
+    s = ok(s, { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: -99 })
+    for (const id of ['B-blaze-1', 'B-siphon-2']) s = patchUnit(s, id, { activated: true })
     s = ok(s, { type: 'endActivation', unitId: EAGLE })
     expect(s.activeSeat).toBe('A')
   })
@@ -439,7 +464,8 @@ describe('purity', () => {
       const ctx = makeCtx({ rng: mulberry32(99) })
       let s = ok(lobby(), { type: 'quickStart' }, ctx)
       s = ok(s, { type: 'confirmSetup' }, ctx)
-      return ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'soaring-strike' }, ctx)
+      s = placeAt(s, [WOLFFE, 2, 2])
+      return ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'soaring-strike', targetUnitId: WOLFFE }, ctx)
     }
     expect(run()).toEqual(run())
   })
@@ -455,10 +481,13 @@ describe('purity', () => {
   })
 
   it('state is JSON round-trippable', () => {
-    const s = ok(playing(), { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack' })
+    const s = ok(placeAt(playing(), [WOLFFE, 0, 2]), { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE })
     expect(JSON.parse(JSON.stringify(s))).toEqual(s)
   })
 })
+
+// ---------------------------------------------------------------------------
+// Rules enforcement
 
 describe('moving to an unreachable square', () => {
   it('does not begin an activation', () => {
@@ -518,5 +547,198 @@ describe('action guards', () => {
   it('players can only draw Epic Cards for their own seat', () => {
     expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'A' })).ok).toBe(false)
     expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'B' })).ok).toBe(true)
+  })
+})
+
+describe('targeted abilities', () => {
+  const attack = (targetUnitId: string | null, abilityId = 'basic-attack', unitId = EAGLE): MatchAction => ({
+    type: 'useAbility',
+    unitId,
+    abilityId,
+    targetUnitId,
+  })
+
+  it('requires a target for attack and heal abilities', () => {
+    const res = apply(playing(), attack(null))
+    expect(res.ok).toBe(false)
+    expect(res.state.log[0].text).toBe('Choose a target for BASIC ATTACK.')
+    expect(res.state.activation).toBeNull()
+  })
+
+  it('rejects targets out of range (range 0 = adjacent) without spending energy', () => {
+    // Eagle basic attack reaches 0–2: adjacent, or up to 2 squares between the bases.
+    expect(apply(placeAt(playing(), [WOLFFE, 0, 3]), attack(WOLFFE)).ok).toBe(true) // 2 squares between
+    const res = apply(placeAt(playing(), [WOLFFE, 0, 4]), attack(WOLFFE))
+    expect(res.ok).toBe(false)
+    expect(res.state.log[0].text).toBe('Wolffe is out of range (range 3; BASIC ATTACK reaches 0–2).')
+    expect(unit(res.state, EAGLE).energy).toBe(6)
+    expect(res.state.activation).toBeNull()
+    // Diagonals alternate 1, 2: (0,0) -> (2,2) is distance 3, range 2.
+    expect(apply(placeAt(playing(), [WOLFFE, 2, 2]), attack(WOLFFE)).ok).toBe(true)
+    expect(apply(placeAt(playing(), [WOLFFE, 3, 3]), attack(WOLFFE)).ok).toBe(false)
+  })
+
+  it('respects a minimum range', () => {
+    // Wolffe sniper-shot: range 3–7.
+    let s = ok(playing(), { type: 'endActivation', unitId: EAGLE })
+    s = placeAt(s, [WOLFFE, 5, 0])
+    expect(apply(s, attack(DIVINITY, 'sniper-shot', WOLFFE)).state.log[0].text).toMatch(/out of range \(range 2; SNIPER SHOT reaches 3–7\)/)
+  })
+
+  it('needs Line of Sight to enemies: units and building walls block it', () => {
+    // Divinity (2,0) basic attack range 0–3 at Wolffe (2,4) with Mountain Jack in between.
+    let s = placeAt(playing(), [JACK, 2, 2], [WOLFFE, 2, 4])
+    let res = apply(s, attack(WOLFFE, 'basic-attack', DIVINITY))
+    expect(res.ok).toBe(false)
+    expect(res.state.log[0].text).toBe('No line of sight to Wolffe.')
+    s = placeAt(s, [JACK, 3, 2])
+    expect(apply(s, attack(WOLFFE, 'basic-attack', DIVINITY)).ok).toBe(true)
+
+    // Wolffe inside building b1 (8..10, door south at (9,10)); Divinity north of the wall.
+    s = placeAt(playing(), [DIVINITY, 9, 6], [WOLFFE, 9, 9])
+    res = apply(s, attack(WOLFFE, 'basic-attack', DIVINITY))
+    expect(res.state.log[0].text).toBe('No line of sight to Wolffe.')
+    // Through the doorway from the south it is fine.
+    s = placeAt(playing(), [DIVINITY, 9, 12], [WOLFFE, 9, 9])
+    expect(apply(s, attack(WOLFFE, 'basic-attack', DIVINITY)).ok).toBe(true)
+  })
+
+  it('allies can be targeted without Line of Sight (the rule names enemies)', () => {
+    let s = placeAt(playing(), [DIVINITY, 9, 6], [JACK, 9, 9])
+    s = patchUnit(s, JACK, { hp: 3 })
+    expect(apply(s, attack(JACK, 'grace', DIVINITY)).ok).toBe(true)
+  })
+
+  it('cannot target itself, Downed units, or units with Stealth', () => {
+    let s = placeAt(playing(), [WOLFFE, 0, 2])
+    expect(apply(s, attack(EAGLE)).state.log[0].text).toBe('A unit cannot target itself.')
+    s = patchUnit(s, WOLFFE, { statuses: { stealth: 1 } })
+    expect(apply(s, attack(WOLFFE)).state.log[0].text).toBe('Wolffe has Stealth and cannot be targeted by attacks.')
+    s = patchUnit(s, WOLFFE, { statuses: {}, hp: 0, downed: true })
+    expect(apply(s, attack(WOLFFE)).state.log[0].text).toBe('Wolffe is Downed.')
+  })
+
+  it('attacking removes the attacker\'s Stealth', () => {
+    const s = ok(patchUnit(placeAt(playing(), [WOLFFE, 0, 2]), EAGLE, { statuses: { stealth: 1 } }), attack(WOLFFE))
+    expect(unit(s, EAGLE).statuses.stealth).toBeUndefined()
+  })
+
+  it('uses the target\'s Defense, spends its Shield for +1, and subtracts Armor', () => {
+    // Faces 5, 5. Wolffe Defense 3 -> 2 hits. With a Shield, Defense 4 -> still 2 hits (5 > 4).
+    const fives = () => makeCtx({ rng: sequenceRng([0.7, 0.7]) })
+    let s = ok(placeAt(playing(), [WOLFFE, 0, 2]), attack(WOLFFE), fives())
+    expect(s.lastRoll).toMatchObject({ faces: [5, 5], defense: 3, hits: 2, damage: 2 })
+
+    // Faces 4, 4 vs Shielded Wolffe: Defense 4 -> 0 hits; the Shield is spent.
+    const fours = () => makeCtx({ rng: sequenceRng([0.55, 0.55]) })
+    s = ok(patchUnit(placeAt(playing(), [WOLFFE, 0, 2]), WOLFFE, { statuses: { shield: 1 } }), attack(WOLFFE), fours())
+    expect(s.lastRoll).toMatchObject({ faces: [4, 4], defense: 4, hits: 0, damage: 0 })
+    expect(unit(s, WOLFFE).statuses.shield).toBeUndefined()
+
+    // Mountain Jack has ARMOR: 1 in its passive. Two crits = 2 hits - 1 armor = 1 damage.
+    s = ok(placeAt(playing(), [JACK, 0, 2]), attack(JACK), makeCtx({ rng: sequenceRng([0.99, 0.99]) }))
+    expect(s.lastRoll).toMatchObject({ faces: [6, 6], defense: 4, armor: 1, hits: 2, damage: 1 })
+  })
+
+  it('applies damage on resolve, downs the target and awards its points', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 2]), WOLFFE, { hp: 1 })
+    s = { ...s, epics: { ...s.epics, B: { deck: ['forward'], hand: [], discard: [] } } }
+    s = ok(s, attack(WOLFFE), makeCtx({ rng: sequenceRng([0.99, 0.0]) }))
+    expect(unit(s, WOLFFE).hp).toBe(1) // pending until resolved (rerolls allowed)
+    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 1 }).ok).toBe(false)
+    expect(apply(s, { type: 'endActivation' }).ok).toBe(false)
+    const res = apply(s, { type: 'resolveRoll' })
+    expect(res.ok).toBe(true)
+    expect(unit(res.state, WOLFFE)).toMatchObject({ hp: 0, downed: true, eliminationScored: true })
+    expect(res.state.scores.A).toBe(130)
+    expect(res.state.epics.B.hand).toEqual(['forward'])
+    expect(res.events).toContainEqual({ type: 'unitDamaged', unitId: WOLFFE, sourceUnitId: EAGLE, damage: 1, hp: 0, cause: 'attack' })
+    expect(res.events).toContainEqual({ type: 'unitDowned', unitId: WOLFFE, scoringSeat: 'A', points: 130 })
+    expect(res.state.lastRoll?.pending).toBe(false)
+  })
+
+  it('heals never exceed max HP', () => {
+    let s = patchUnit(playing(), JACK, { hp: 6 })
+    s = ok(s, attack(JACK, 'grace', DIVINITY), makeCtx({ rng: sequenceRng([0.99, 0.99]) }))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, JACK).hp).toBe(7)
+  })
+
+  it('resolves immediately when the attacker cannot afford a reroll', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 2]), EAGLE, { energy: 2 })
+    s = ok(s, attack(WOLFFE), makeCtx({ rng: sequenceRng([0.99, 0.99]) }))
+    expect(s.lastRoll?.pending).toBe(false)
+    expect(unit(s, WOLFFE).hp).toBe(2)
+  })
+
+  it('rerolls chosen dice for 1 Energy each, then resolves', () => {
+    let s = ok(placeAt(playing(), [WOLFFE, 0, 2]), attack(WOLFFE), makeCtx({ rng: sequenceRng([0.0, 0.0]) }))
+    expect(s.lastRoll).toMatchObject({ faces: [1, 1], damage: 0, pending: true })
+    const res = apply(s, { type: 'rerollDice', indices: [1, 1] }, makeCtx({ rng: sequenceRng([0.99]) }))
+    expect(res.ok).toBe(true)
+    s = res.state
+    expect(s.lastRoll).toMatchObject({ faces: [1, 6], damage: 1, crits: [1], rerolls: 1, energySpent: 3, pending: true })
+    expect(unit(s, EAGLE).energy).toBe(3)
+    expect(s.activation?.abilityEnergySpent).toBe(3)
+    expect(apply(s, { type: 'rerollDice', indices: [5] }).ok).toBe(false)
+    expect(apply(s, { type: 'rerollDice', indices: [0, 1, 0] }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, WOLFFE).hp).toBe(3)
+    expect(apply(s, { type: 'rerollDice', indices: [0] }).ok).toBe(false)
+  })
+
+  it('lists valid targets with reasons for the UI', () => {
+    const s = placeAt(playing(), [WOLFFE, 0, 2])
+    const targets = abilityTargets(s, EAGLE, 'basic-attack')
+    expect(targets.find((t) => t.unitId === WOLFFE)?.reason).toBeNull()
+    expect(targets.find((t) => t.unitId === 'B-blaze-1')?.reason).toMatch(/out of range/)
+    expect(abilityTargets(s, EAGLE, 'nope')).toEqual([])
+  })
+
+  it('Defend spends 2 Energy for a Shield and ends the activation', () => {
+    const res = apply(playing(), { type: 'defend', unitId: EAGLE })
+    expect(res.ok).toBe(true)
+    expect(unit(res.state, EAGLE)).toMatchObject({ energy: 4, activated: true, statuses: { shield: 1 } })
+    expect(res.state.activeSeat).toBe('B')
+  })
+})
+
+describe('downed units score once', () => {
+  it('raising and downing a unit again does not award its points twice', () => {
+    let s = ok(playing(), { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: -10 })
+    expect(s.scores.A).toBe(130)
+    s = ok(s, { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: 1 })
+    expect(unit(s, WOLFFE)).toMatchObject({ hp: 1, downed: false })
+    const res = apply(s, { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: -1 })
+    expect(res.state.scores.A).toBe(130)
+    expect(unit(res.state, WOLFFE).downed).toBe(true)
+    expect(res.events).toContainEqual({ type: 'unitDowned', unitId: WOLFFE, scoringSeat: 'A', points: 0 })
+  })
+
+  it('an attack downing a previously raised unit does not re-score either', () => {
+    let s = ok(playing(), { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: -10 })
+    s = ok(s, { type: 'adjustStat', unitId: WOLFFE, stat: 'hp', delta: 1 })
+    s = placeAt(s, [WOLFFE, 0, 2])
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0.99, 0.99]) }))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, WOLFFE).downed).toBe(true)
+    expect(s.scores.A).toBe(130)
+  })
+
+  it('manual stats respect Stunned and Immune', () => {
+    let s = ok(playing(), { type: 'toggleStatus', unitId: EAGLE, status: 'stunned' })
+    expect(unit(s, EAGLE).energy).toBe(0)
+    expect(apply(s, { type: 'adjustStat', unitId: EAGLE, stat: 'energy', delta: 1 }).ok).toBe(false)
+    const res = apply(s, { type: 'toggleStatus', unitId: JACK, status: 'bleed' })
+    expect(res.ok).toBe(false)
+    expect(res.state.log[0].text).toBe('Mountain Jack is immune to bleed.')
+  })
+})
+
+describe('statuses', () => {
+  it('slowed units get no free movement', () => {
+    const s = patchUnit(playing(), EAGLE, { statuses: { slow: 1 } })
+    expect(reachableFor(s, EAGLE).has('0,6')).toBe(true) // 6 energy
+    expect(reachableFor(s, EAGLE).has('0,7')).toBe(false)
   })
 })

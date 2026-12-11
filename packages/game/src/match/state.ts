@@ -24,6 +24,22 @@ export interface DiceRollView {
   damage: number
   crits: number[]
   kind: AttackKind | 'generic'
+  /** Rolling unit (absent on rolls made before targeting existed). */
+  unitId?: string
+  abilityId?: string
+  /** Declared target; damage/healing is applied to it when the roll resolves. */
+  targetUnitId?: string | null
+  /** Target's Defense for this attack (including a spent Shield). */
+  defense?: number
+  /** Target's Armor, subtracted from hits. */
+  armor?: number
+  /**
+   * True while the attacker may still reroll dice (rules 11-combat "Reroll"); the result is
+   * applied by `resolveRoll`. False/absent once resolved or for untargeted rolls.
+   */
+  pending?: boolean
+  /** Dice rerolled so far for this roll. */
+  rerolls?: number
 }
 
 export interface EpicZone {

@@ -178,6 +178,12 @@ export interface UnitState {
   exhausted: string[]
   downed: boolean
   freeMoveRemaining: number
+  /**
+   * Set once the opponent has scored this unit's point value. A unit's points count once
+   * (rules 06-winning: "Point Value of Eliminated Enemy Units"), even if it is raised and
+   * Downed again.
+   */
+  eliminationScored?: boolean
 }
 
 export interface DiceRollResult {
