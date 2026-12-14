@@ -62,6 +62,13 @@ Security rules tests: `npm run test:rules` (needs Java for the emulators); see `
 
 Offline play works without these steps (`npm run dev` → Create Game → Quick Setup).
 
+### Deploying from CI
+
+Pushing to `main` builds and deploys **Hosting only**; functions and security rules still need `npm run deploy`. The workflow needs, under Settings → Secrets and variables → Actions:
+
+- **Variables:** the `VITE_FIREBASE_*` values from `apps/web/.env.local`. Copy them all with `gh variable set -f apps/web/.env.local`. `VITE_RECAPTCHA_SITE_KEY` is optional.
+- **Secret:** `FIREBASE_SERVICE_ACCOUNT`, a service account key JSON for the project.
+
 ### Art (private)
 
 ```bash
