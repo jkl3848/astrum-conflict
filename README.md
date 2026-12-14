@@ -69,7 +69,7 @@ ASSET_SOURCE=D:\projects\minis_game npm run upload-assets
 # then upload .asset-cache contents to gs://<bucket>/art/ (not public)
 ```
 
-Clients load art with Storage `getBlob()` (see `apps/web/src/lib/art.ts`). Do **not** commit PDFs, PSDs, or card PNGs to GitHub.
+Clients load art with Storage `getBlob()` (see `apps/web/src/lib/art.ts`). Do **not** commit PDFs, PSDs, or card PNGs to GitHub. The one exception is the site logo, `apps/web/src/images/astrum-conflict-logo.png`, which is not covered by the MIT license.
 
 ## Scripts
 
