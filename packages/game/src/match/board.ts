@@ -81,6 +81,37 @@ export function startingSquares(seat: SeatId): Pos[] {
   return out
 }
 
+/** The four corner Starting Zones (rules 05-starting-zones). */
+export type ZoneId = 'NW' | 'NE' | 'SW' | 'SE'
+export const ZONE_IDS: readonly ZoneId[] = ['NW', 'NE', 'SW', 'SE']
+
+export function zoneOrigin(zone: ZoneId): Pos {
+  const far = MAP_SIZE - STARTING_ZONE
+  return { x: zone === 'NE' || zone === 'SE' ? far : 0, y: zone === 'SW' || zone === 'SE' ? far : 0 }
+}
+
+export function zoneSquares(zone: ZoneId): Pos[] {
+  const o = zoneOrigin(zone)
+  const out: Pos[] = []
+  for (let y = 0; y < STARTING_ZONE; y++) for (let x = 0; x < STARTING_ZONE; x++) out.push({ x: o.x + x, y: o.y + y })
+  return out
+}
+
+/** Which corner Starting Zone (x, y) is in, if any. */
+export function zoneAt(x: number, y: number): ZoneId | null {
+  for (const z of ZONE_IDS) {
+    const o = zoneOrigin(z)
+    if (x >= o.x && x < o.x + STARTING_ZONE && y >= o.y && y < o.y + STARTING_ZONE) return z
+  }
+  return null
+}
+
+/** Every square of all four Starting Zones. */
+export function allZoneSquares(): Pos[] {
+  return ZONE_IDS.flatMap(zoneSquares)
+}
+
+/** Whether (x, y) is in the seat's default deployment corner (A: NW, B: SE), or any corner. */
 export function isStartingZone(x: number, y: number, seat?: SeatId): boolean {
   const seats: SeatId[] = seat ? [seat] : ['A', 'B']
   return seats.some((s) => {
@@ -188,7 +219,7 @@ function nearEdgeOrStart(x: number, y: number): string | null {
   if (x < BUILDING_EDGE_GAP || y < BUILDING_EDGE_GAP || x >= MAP_SIZE - BUILDING_EDGE_GAP || y >= MAP_SIZE - BUILDING_EDGE_GAP) {
     return 'must sit at least 2 squares from the map edge'
   }
-  for (const s of [...startingSquares('A'), ...startingSquares('B')]) {
+  for (const s of allZoneSquares()) {
     if (chebyshev(x, y, s.x, s.y) <= BUILDING_EDGE_GAP) return 'cannot be within 2 squares of a starting zone'
   }
   return null
@@ -219,7 +250,7 @@ export function placementError(b: BoardBuilding, others: readonly BoardBuilding[
   if (b.x + b.w > MAP_SIZE - BUILDING_EDGE_GAP || b.y + b.h > MAP_SIZE - BUILDING_EDGE_GAP) {
     return 'Buildings must sit at least 2 squares from the map edge.'
   }
-  const startCells = [...startingSquares('A'), ...startingSquares('B')]
+  const startCells = allZoneSquares()
   for (let x = b.x; x < b.x + b.w; x++) {
     for (let y = b.y; y < b.y + b.h; y++) {
       for (const s of startCells) {

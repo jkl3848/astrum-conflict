@@ -13,6 +13,8 @@ import {
   dropSquareOk,
   objectivePlacement,
   terrainPlacementError,
+  zoneAt,
+  allZoneSquares,
   MAP_SIZE,
   SPECIAL_TARGET,
   TERRAIN_PER_PLAYER,
@@ -128,6 +130,10 @@ export const useGameStore = defineStore('game', () => {
     if (setupStep.value !== 'terrain' || !g?.setupSeat) return false
     return g.playMode === 'local' || mySeat.value === g.setupSeat
   })
+  /** Whether this device may deploy `seat`'s units now. */
+  function canDeploySeat(seat: SeatId): boolean {
+    return setupStep.value === 'deploy' && (game.value?.playMode === 'local' || mySeat.value === seat)
+  }
   const terrainCount = (seat: SeatId) => (game.value?.terrain ?? []).filter((t) => t.owner === seat).length
   /**
    * Squares this device may click right now during a placement step (terrain, objective
@@ -140,7 +146,14 @@ export const useGameStore = defineStore('game', () => {
     const each = (fn: (x: number, y: number) => boolean) => {
       for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++) if (fn(x, y)) keys.add(`${x},${y}`)
     }
-    if (canPlaceTerrain.value) {
+    const deployer = selectedUnit.value
+    if (setupStep.value === 'deploy' && deployer && canDeploySeat(deployer.seat)) {
+      for (const p of allZoneSquares()) {
+        const zone = zoneAt(p.x, p.y)
+        const claimed = g.units.some((o) => o.seat !== deployer.seat && zoneAt(o.pos.x, o.pos.y) === zone)
+        if (!claimed) keys.add(`${p.x},${p.y}`)
+      }
+    } else if (canPlaceTerrain.value) {
       each((x, y) => !terrainPlacementError(x, y, g.buildings, g.terrain ?? []))
     } else if (canPlaceObjective.value && g.scenarioId !== SPECIAL_TARGET && g.setupSeat) {
       each((x, y) => !('error' in objectivePlacement(g, g.setupSeat!, { x, y })))
@@ -469,6 +482,16 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'setScenario', scenarioId })
   }
 
+  function deploySelectedTo(x: number, y: number) {
+    const u = selectedUnit.value
+    if (!u || !canDeploySeat(u.seat)) return
+    dispatch({ type: 'deployUnit', unitId: u.id, x, y })
+  }
+
+  function finishDeploy(seat: SeatId) {
+    dispatch({ type: 'finishDeploy', seat })
+  }
+
   function placeTerrainAt(x: number, y: number) {
     dispatch({ type: 'placeTerrain', x, y })
   }
@@ -665,6 +688,9 @@ export const useGameStore = defineStore('game', () => {
     placementCells,
     placeTerrainAt,
     finishTerrain,
+    canDeploySeat,
+    deploySelectedTo,
+    finishDeploy,
     myPendingDrop,
     claimable,
     setScenario,

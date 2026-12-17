@@ -57,6 +57,7 @@ const turnBanner = computed(() => {
   if (g.status === 'setup') {
     if (store.setupStep === 'objectives') return 'Setup — objective tokens'
     if (store.setupStep === 'terrain') return 'Setup — terrain'
+    if (store.setupStep === 'deploy') return 'Setup — deploy'
     return 'Setup — place buildings'
   }
   if (g.status === 'finished') return 'Game over'
@@ -427,6 +428,28 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
               ({{ store.game.objectives.length }} placed)
             </p>
           </div>
+          <div v-if="store.setupStep === 'deploy'" class="ink-panel p-4" data-testid="deploy-panel">
+            <h3 class="comic-title text-lg">Deploy</h3>
+            <p class="mt-1 text-sm text-white/70">
+              Select one of your units, then click a square in any corner Starting Zone. Once a player deploys in a
+              zone, it is closed to the opponent. Clicking an ally swaps places.
+            </p>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <button
+                v-for="seat in (['A', 'B'] as const)"
+                v-show="store.canDeploySeat(seat)"
+                :key="seat"
+                type="button"
+                class="comic-btn !py-1 !px-3 text-sm"
+                :class="store.game.deployReady?.includes(seat) ? 'secondary' : ''"
+                :disabled="store.game.deployReady?.includes(seat)"
+                @click="store.finishDeploy(seat)"
+              >{{ store.game.deployReady?.includes(seat) ? `Player ${seat} ready` : `Player ${seat}: done deploying` }}</button>
+            </div>
+            <p class="mt-2 text-xs text-white/60">
+              Ready: {{ (store.game.deployReady ?? []).length ? store.game.deployReady!.map((s) => `Player ${s}`).join(', ') : 'nobody yet' }}
+            </p>
+          </div>
           <div v-if="store.setupStep === 'terrain'" class="ink-panel p-4" data-testid="terrain-panel">
             <h3 class="comic-title text-lg">Terrain</h3>
             <p class="mt-1 text-sm text-white/70">
@@ -486,7 +509,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           </div>
           <UnitInspector v-if="store.selectedUnit" :unit="store.selectedUnit" />
           <div v-else class="ink-panel p-4 text-sm text-white/70">
-            {{ store.setupStep === 'buildings' ? 'Place buildings, choose a scenario, then lock the buildings.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
+            {{ store.setupStep === 'buildings' ? 'Place buildings, choose a scenario, then lock the buildings.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : store.setupStep === 'deploy' ? 'Select one of your units to deploy it.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
           </div>
           <div v-if="store.selectedUnit && store.game.status === 'playing'" class="flex flex-wrap gap-2 px-1">
             <button type="button" class="comic-btn !py-1 !px-3 text-sm" @click="store.endActivation()">End Activation</button>

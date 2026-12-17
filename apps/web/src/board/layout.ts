@@ -18,6 +18,7 @@ export {
   startingOrigin,
   startingSquares,
   terrainPlacementError,
+  zoneAt,
 } from '@astrum/game'
 export type { BoardBuilding, EntranceDir } from '@astrum/game'
 

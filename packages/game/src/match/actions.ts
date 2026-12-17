@@ -22,6 +22,10 @@ export type MatchAction =
   | { type: 'placeTerrain'; x: number; y: number }
   /** Stop placing terrain (the other player may keep placing theirs). */
   | { type: 'finishTerrain' }
+  /** Move one of your units to a square in a Starting Zone the opponent has not used. */
+  | { type: 'deployUnit'; unitId: string; x: number; y: number }
+  /** Done deploying (any later deployUnit by that seat clears it). */
+  | { type: 'finishDeploy'; seat: SeatId }
   /** Player B chooses the scenario during setup (rules 02-game-setup). */
   | { type: 'setScenario'; scenarioId: string }
   /**

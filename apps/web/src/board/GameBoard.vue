@@ -24,6 +24,13 @@ const setup = computed(() => store.game?.status === 'setup')
 const hint = computed(() => {
   const g = store.game
   if (!g) return ''
+  if (g.status === 'setup' && store.setupStep === 'deploy') {
+    const u = selectedUnit.value
+    if (u && store.canDeploySeat(u.seat)) {
+      return `Deploying ${getCharacter(u.characterId)?.name ?? 'unit'} · click a highlighted corner square (a corner your opponent uses is closed)`
+    }
+    return 'Deploy · select one of your units, then click a square in a corner Starting Zone'
+  }
   if (g.status === 'setup' && store.setupStep === 'terrain') {
     const who = g.players[g.setupSeat ?? 'A'].name || `Player ${g.setupSeat}`
     return store.canPlaceTerrain
@@ -66,6 +73,10 @@ const hint = computed(() => {
 function onCell(x: number, y: number) {
   const g = store.game
   if (!g) return
+  if (g.status === 'setup' && store.setupStep === 'deploy') {
+    store.deploySelectedTo(x, y)
+    return
+  }
   if (g.status === 'setup' && store.setupStep === 'terrain') {
     store.placeTerrainAt(x, y)
     return

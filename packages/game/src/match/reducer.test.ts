@@ -78,7 +78,13 @@ function inSetup(): MatchState {
 function placeControlPoints(s: MatchState, ctx?: MatchContext): MatchState {
   s = ok(s, { type: 'placeObjective', x: 8, y: 8 })
   s = ok(s, { type: 'placeObjective', x: 13, y: 8 })
-  return ok(s, { type: 'placeObjective', x: 8, y: 13 }, ctx)
+  return deployDefaults(ok(s, { type: 'placeObjective', x: 8, y: 13 }), ctx)
+}
+
+/** Keep the default deployment (A in the NW corner, B in the SE corner). */
+function deployDefaults(s: MatchState, ctx?: MatchContext): MatchState {
+  s = ok(s, { type: 'finishDeploy', seat: 'A' })
+  return ok(s, { type: 'finishDeploy', seat: 'B' }, ctx)
 }
 
 /** Lock buildings and skip the terrain step (both players place none). */
@@ -982,6 +988,8 @@ describe('scenarios', () => {
     expect(apply(s, { type: 'placeObjective', x: 10, y: 10 }).ok).toBe(false)
     s = ok(s, { type: 'placeObjective', x: 15, y: 15 })
     s = ok(s, { type: 'placeObjective', x: 13, y: 8 })
+    expect(s.setupStep).toBe('deploy')
+    s = deployDefaults(s)
     expect(s.status).toBe('playing')
     expect(s.setupStep).toBeUndefined()
     expect(s.objectives.map((o) => o.buildingId)).toEqual(['b1', 'b4', 'b2'])
@@ -991,6 +999,7 @@ describe('scenarios', () => {
     let s = lockedNoTerrain(setupWith('bomb-threat'))
     expect(s.setupSeat).toBe('B') // Sample villains are seat B
     for (const [x, y] of [[8, 8], [13, 8], [8, 13], [14, 14]]) s = ok(s, { type: 'placeObjective', x, y })
+    s = deployDefaults(s)
     expect(s.status).toBe('playing')
     expect(s.objectives).toHaveLength(4)
     expect(s.objectives[3]).toMatchObject({ x: 14, y: 14 })
@@ -1000,7 +1009,7 @@ describe('scenarios', () => {
   function bombThreatPlaying(): MatchState {
     let s = lockedNoTerrain(setupWith('bomb-threat'))
     for (const [x, y] of [[8, 8], [13, 8], [8, 13], [14, 14]]) s = ok(s, { type: 'placeObjective', x, y })
-    return s
+    return deployDefaults(s)
   }
 
   it('Objective Action: 2 Energy to claim a token in Range 1; it follows the carrier', () => {
@@ -1046,6 +1055,7 @@ describe('scenarios', () => {
     expect(apply(s, { type: 'placeObjective', unitId: 'B-wolffe-0' }).ok).toBe(false)
     s = ok(s, { type: 'placeObjective', unitId: EAGLE })
     s = ok(s, { type: 'placeObjective', unitId: 'B-wolffe-0' })
+    s = deployDefaults(s)
     expect(s.status).toBe('playing')
     expect(s.objectives.map((o) => o.carrierUnitId)).toEqual([EAGLE, 'B-wolffe-0'])
     const res = apply(s, { type: 'adjustStat', unitId: 'B-wolffe-0', stat: 'hp', delta: -20 })
@@ -1138,5 +1148,50 @@ describe('terrain', () => {
     const res = apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'soaring-strike', targetUnitId: WOLFFE })
     expect(res.ok).toBe(false)
     expect(res.error).toMatch(/line of sight/i)
+  })
+})
+
+describe('deployment', () => {
+  const online = (st: MatchState): MatchState => ({ ...st, playMode: 'online' })
+  function deploying(): MatchState {
+    let s = lockedNoTerrain()
+    for (const [x, y] of [[8, 8], [13, 8], [8, 13]]) s = ok(s, { type: 'placeObjective', x, y })
+    return s
+  }
+
+  it('starts with units in the default corners and lets players use any unclaimed corner', () => {
+    let s = deploying()
+    expect(s.setupStep).toBe('deploy')
+    s = ok(s, { type: 'deployUnit', unitId: EAGLE, x: 22, y: 1 }) // NE corner
+    expect(unit(s, EAGLE).pos).toEqual({ x: 22, y: 1, elev: 0 })
+    // B cannot enter a zone A has used (NW still has Jack and Divinity; NE now has Eagle).
+    expect(apply(s, { type: 'deployUnit', unitId: WOLFFE, x: 23, y: 0 }).ok).toBe(false)
+    expect(apply(s, { type: 'deployUnit', unitId: WOLFFE, x: 2, y: 2 }).ok).toBe(false)
+    s = ok(s, { type: 'deployUnit', unitId: WOLFFE, x: 0, y: 22 }) // SW corner is free
+    expect(apply(s, { type: 'deployUnit', unitId: EAGLE, x: 12, y: 12 }).ok).toBe(false) // not a zone
+  })
+
+  it('moving onto an ally swaps them; only your own units; both must finish', () => {
+    let s = deploying()
+    const jack = unit(s, JACK).pos
+    s = ok(s, { type: 'deployUnit', unitId: EAGLE, x: jack.x, y: jack.y })
+    expect(unit(s, JACK).pos).toEqual({ x: 0, y: 0, elev: 0 })
+    expect(apply(online(s), { type: 'deployUnit', unitId: EAGLE, x: 1, y: 1 }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    expect(apply(online(s), { type: 'finishDeploy', seat: 'A' }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    s = ok(s, { type: 'finishDeploy', seat: 'A' })
+    s = ok(s, { type: 'deployUnit', unitId: EAGLE, x: 2, y: 2 }) // moving again un-readies A
+    expect(s.deployReady).toEqual([])
+    s = ok(s, { type: 'finishDeploy', seat: 'B' })
+    expect(s.status).toBe('setup')
+    s = ok(s, { type: 'finishDeploy', seat: 'A' })
+    expect(s.status).toBe('playing')
+  })
+
+  it('a Special Target token moves with its unit during deployment', () => {
+    let s = lockedNoTerrain(ok(inSetup(), { type: 'setScenario', scenarioId: 'special-target' }))
+    s = ok(s, { type: 'placeObjective', unitId: EAGLE })
+    s = ok(s, { type: 'placeObjective', unitId: WOLFFE })
+    s = ok(s, { type: 'deployUnit', unitId: EAGLE, x: 22, y: 2 })
+    expect(s.objectives[0]).toMatchObject({ carrierUnitId: EAGLE, x: 22, y: 2 })
   })
 })

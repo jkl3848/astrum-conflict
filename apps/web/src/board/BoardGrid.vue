@@ -4,7 +4,7 @@ import { Billboard } from '@tresjs/cientos'
 import { useTres } from '@tresjs/core'
 import { CanvasTexture, Plane, Raycaster, Vector2, Vector3 } from 'three'
 import { useGameStore } from '../stores/game'
-import { MAP_SIZE, TILE_SIZE, cellKey, isMapTileSeam, isStartingZone } from './layout'
+import { MAP_SIZE, TILE_SIZE, cellKey, isMapTileSeam, zoneAt } from './layout'
 import type { ReachCell } from '../stores/game'
 
 const emit = defineEmits<{ cell: [x: number, y: number] }>()
@@ -101,6 +101,16 @@ const reachByKey = computed(() => {
   return map
 })
 
+/** Each corner Starting Zone colored by the seat deployed in it (neutral if none). */
+const zoneColor = computed(() => {
+  const out = new Map<string, string>()
+  for (const u of store.game?.units ?? []) {
+    const z = zoneAt(u.pos.x, u.pos.y)
+    if (z && !out.has(z)) out.set(z, u.seat === 'A' ? '#2f9d98' : '#d15a5a')
+  }
+  return out
+})
+
 const cells = computed(() => {
   const reach = reachByKey.value
   return Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, i) => {
@@ -109,8 +119,8 @@ const cells = computed(() => {
     const info = reach.get(cellKey(x, y))
     let color = (x + y) % 2 === 0 ? '#efe8dc' : '#c5d0d8'
     if (isMapTileSeam(x, y)) color = (x + y) % 2 === 0 ? '#d5dbe3' : '#b7c2cc'
-    if (isStartingZone(x, y, 'A')) color = '#2f9d98'
-    if (isStartingZone(x, y, 'B')) color = '#d15a5a'
+    const zone = zoneAt(x, y)
+    if (zone) color = zoneColor.value.get(zone) ?? '#8a979f'
     if (info) color = reachColor(info)
     const placeable = store.placementCells.has(cellKey(x, y))
     if (placeable) color = (x + y) % 2 === 0 ? '#9fd3f0' : '#86c3e6'

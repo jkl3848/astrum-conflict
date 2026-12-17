@@ -47,6 +47,8 @@ const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setScenario'), scenarioId: id }),
   z.object({ type: z.literal('placeTerrain'), x: coord, y: coord }),
   z.object({ type: z.literal('finishTerrain') }),
+  z.object({ type: z.literal('deployUnit'), unitId: id, x: coord, y: coord }),
+  z.object({ type: z.literal('finishDeploy'), seat }),
   z.object({
     type: z.literal('placeObjective'),
     x: optional(coord),
@@ -116,6 +118,8 @@ export const ONLINE_CLIENT_ACTIONS: readonly MatchActionType[] = [
   'placeTerrain',
   'finishTerrain',
   'placeObjective',
+  'deployUnit',
+  'finishDeploy',
   'moveUnit',
   'useAbility',
   'rerollDice',

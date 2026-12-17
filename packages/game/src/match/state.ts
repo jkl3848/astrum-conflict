@@ -58,9 +58,10 @@ export interface ObjectiveMarker {
 
 /**
  * Setup runs in steps (rules 02-game-setup): place buildings, then players take turns
- * placing terrain, then objective tokens. Player B picks the scenario before objectives.
+ * placing terrain, then objective tokens, then each player deploys into the corner Starting
+ * Zones. Player B picks the scenario before objectives.
  */
-export type SetupStep = 'buildings' | 'terrain' | 'objectives'
+export type SetupStep = 'buildings' | 'terrain' | 'objectives' | 'deploy'
 
 /**
  * A token dropped by a Downed carrier. It lies on the carrier's square until `seat` (the
@@ -137,6 +138,8 @@ export interface MatchState {
   setupStep?: SetupStep
   /** Seat placing next during the 'terrain' and 'objectives' steps. */
   setupSeat?: SeatId | null
+  /** Seats that have finished deploying during the 'deploy' step. */
+  deployReady?: SeatId[]
   /** Dropped tokens waiting for their player to place them. */
   pendingDrops?: PendingDrop[]
   /** Objective tokens each seat has earned (each worth the scenario's objectivePoints). */

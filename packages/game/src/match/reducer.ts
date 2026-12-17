@@ -12,6 +12,7 @@ import {
   otherSeat,
   placementError,
   terrainPlacementError,
+  zoneAt,
   TERRAIN_HEIGHT,
   TERRAIN_PER_PLAYER,
   type SeatId,
@@ -111,6 +112,8 @@ const SETUP_ACTIONS: readonly MatchActionType[] = [
   'placeTerrain',
   'finishTerrain',
   'placeObjective',
+  'deployUnit',
+  'finishDeploy',
 ]
 /** Actions only the active seat may take. */
 const TURN_ACTIONS: readonly MatchActionType[] = [
@@ -151,6 +154,11 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if ((t === 'placeTerrain' || t === 'finishTerrain') && state.setupSeat && actor !== state.setupSeat) {
     return `It is Player ${state.setupSeat}'s turn to place terrain.`
   }
+  if (action.type === 'deployUnit') {
+    const u = findUnit(state, action.unitId)
+    if (u && u.seat !== actor) return 'You can only deploy your own units.'
+  }
+  if (action.type === 'finishDeploy' && action.seat !== actor) return 'You can only finish deploying for your own seat.'
   if (action.type === 'dropObjective') {
     const drop = state.pendingDrops?.find((d) => d.objectiveId === action.objectiveId)
     if (drop && drop.seat !== actor) return 'Only the player whose unit dropped it places that token.'
@@ -211,6 +219,10 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return confirmSetup(tx)
     case 'setScenario':
       return setScenario(tx, action.scenarioId)
+    case 'deployUnit':
+      return deployUnit(tx, action.unitId, action.x, action.y)
+    case 'finishDeploy':
+      return finishDeploy(tx, action.seat)
     case 'placeTerrain':
       return placeTerrain(tx, action.x, action.y)
     case 'finishTerrain':
@@ -478,8 +490,59 @@ function endTerrainStep(tx: Tx) {
     log(tx, `Terrain placed. ${currentScenario(s)!.name}: ${playerLabel(s, s.setupSeat)} places the first objective token.`)
     return
   }
+  log(tx, 'Terrain placed.')
+  startDeployment(tx)
+}
+
+/**
+ * Deployment (rules 05-starting-zones): units start in each seat's default corner. Players
+ * may move their units to any corner Starting Zone the opponent has not used, then finish.
+ */
+function startDeployment(tx: Tx) {
+  const s = tx.s
+  s.setupStep = 'deploy'
+  s.setupSeat = null
+  s.deployReady = []
+  log(tx, 'Deploy your units in the corner Starting Zones (a zone your opponent uses is closed to you), then finish deploying.')
+}
+
+function deployUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
+  const s = tx.s
+  if (setupStep(s) !== 'deploy') return 'Units are deployed after the objective tokens are placed.'
+  const u = findUnit(s, unitId)
+  if (!u) return 'Unknown unit.'
+  const zone = zoneAt(x, y)
+  if (!zone) {
+    log(tx, 'Deploy units inside a corner Starting Zone.')
+    return 'Square is not in a Starting Zone.'
+  }
+  const claimed = s.units.some((o) => o.seat !== u.seat && zoneAt(o.pos.x, o.pos.y) === zone)
+  if (claimed) {
+    log(tx, 'Your opponent already deployed in that Starting Zone.')
+    return 'That Starting Zone is used by your opponent.'
+  }
+  const occupant = s.units.find((o) => o.id !== u.id && o.pos.x === x && o.pos.y === y)
+  if (occupant && occupant.seat !== u.seat) return 'Square is occupied.'
+  if (occupant) occupant.pos = { ...u.pos }
+  u.pos = { x, y, elev: 0 }
+  for (const o of s.objectives) {
+    const carrier = o.carrierUnitId ? findUnit(s, o.carrierUnitId) : null
+    if (carrier) {
+      o.x = carrier.pos.x
+      o.y = carrier.pos.y
+    }
+  }
+  s.deployReady = (s.deployReady ?? []).filter((seat) => seat !== u.seat)
+}
+
+function finishDeploy(tx: Tx, seat: SeatId): HandlerResult {
+  const s = tx.s
+  if (setupStep(s) !== 'deploy') return 'Not deploying.'
+  s.deployReady = [...new Set([...(s.deployReady ?? []), seat])]
+  log(tx, `${playerLabel(s, seat)} finished deploying.`)
+  if (s.deployReady.length < 2) return
   beginPlay(tx)
-  log(tx, `Terrain placed. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
+  log(tx, `All units deployed. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
 }
 
 function placeObjective(
@@ -503,8 +566,8 @@ function placeObjective(
     s.setupSeat = objectivePlacer(s, s.objectives.length)
     return
   }
-  beginPlay(tx)
-  log(tx, `All objective tokens placed. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
+  log(tx, 'All objective tokens placed.')
+  startDeployment(tx)
 }
 
 /** Setup is complete: deal Epic decks and start round 1. */
@@ -513,6 +576,7 @@ function beginPlay(tx: Tx) {
   delete s.setupStep
   s.setupSeat = null
   s.terrainDone = []
+  s.deployReady = []
   s.status = 'playing'
   s.round = 1
   s.phase = 'action'
