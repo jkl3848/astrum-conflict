@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { getCharacter, formatRange } from '@astrum/game'
+import { useGameStore } from '../stores/game'
+
+// Shown while an attack/heal ability waits for a target: lists every standing unit with
+// whether it can be targeted and, if not, why (range, Line of Sight, Stealth...).
+const store = useGameStore()
+const ability = computed(() => store.targetingAbility)
+const options = computed(() =>
+  [...store.targetOptions].sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason))),
+)
+
+function unitName(id: string) {
+  const u = store.game?.units.find((x) => x.id === id)
+  return u ? `${getCharacter(u.characterId)?.name ?? u.characterId} (${u.seat})` : id
+}
+</script>
+
+<template>
+  <div v-if="ability" class="rounded border-2 border-[var(--color-banner)] bg-black/50 p-2">
+    <div class="flex items-center justify-between gap-2">
+      <p class="text-xs font-bold uppercase text-[var(--color-banner)]">
+        {{ ability.name }} · range {{ formatRange(ability) }} · choose a target
+      </p>
+      <button type="button" class="text-xs underline text-white/70" @click="store.cancelTargeting()">Cancel</button>
+    </div>
+    <p class="mt-1 text-[11px] text-white/60">Click a highlighted unit on the board or below.</p>
+    <ul class="mt-2 space-y-1">
+      <li v-for="o in options" :key="o.unitId">
+        <button
+          type="button"
+          class="w-full rounded border border-black/60 px-2 py-1 text-left text-xs"
+          :class="o.reason ? 'cursor-not-allowed bg-black/30 text-white/50' : 'bg-[var(--color-teal)] font-bold text-black'"
+          :title="o.reason ?? 'Valid target'"
+          @click="store.chooseTarget(o.unitId)"
+        >
+          {{ unitName(o.unitId) }}
+          <span v-if="o.reason" class="block font-normal">{{ o.reason }}</span>
+        </button>
+      </li>
+    </ul>
+    <p v-if="store.targetError" class="mt-2 text-xs text-[var(--color-villain-red)]">{{ store.targetError }}</p>
+  </div>
+</template>

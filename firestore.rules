@@ -1,0 +1,72 @@
+rules_version = '2';
+
+// The server owns game state: every write to games/** (except chat) goes
+// through Cloud Functions with the Admin SDK, which bypasses these rules.
+// Clients only read what their seat entitles them to.
+//
+// Collections only the server touches and clients never read:
+//   codes/{code}            join-code reservations (createGame / joinGame)
+// They have no match block below, so all client access is denied.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function holdsSeat(players) {
+      return players.A.uid == request.auth.uid || players.B.uid == request.auth.uid;
+    }
+
+    // Seated in the stored game doc (for subcollections). The game doc is
+    // server-written, so seats cannot be claimed by a client write.
+    function isGamePlayer(gameId) {
+      return isSignedIn()
+        && holdsSeat(get(/databases/$(database)/documents/games/$(gameId)).data.players);
+    }
+
+    match /lists/{listId} {
+      allow read, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+    }
+
+    match /games/{gameId} {
+      // Public match state (PublicMatchState + version/timestamps), written
+      // only by the createGame / joinGame / dispatch callables.
+      // Only the two seated players can read a game. Non-players never need
+      // the doc: joining is the joinGame callable (Admin SDK) which takes the
+      // code and returns the gameId; once seated, the joiner can read it.
+      // Queries must filter on players.A.uid or players.B.uid == own uid.
+      allow read: if isSignedIn() && holdsSeat(resource.data.players);
+      allow write: if false;
+
+      match /log/{logId} {
+        allow read: if isGamePlayer(gameId);
+        // Chat only. The game log itself is part of the match state on the game doc.
+        allow create: if isGamePlayer(gameId)
+          && request.resource.data.keys().hasOnly(['type', 'uid', 'text', 'at'])
+          && request.resource.data.keys().hasAll(['type', 'uid', 'text', 'at'])
+          && request.resource.data.type == 'chat'
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+
+      // Per-player hidden state written by the dispatch callable: the seat's
+      // Epic deck order, hand and list Epic ids. The game doc only has counts.
+      match /private/{uid} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+  }
+}

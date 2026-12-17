@@ -1,0 +1,187 @@
+import { contentVersion } from '../content/bundle.js'
+import type { AttackKind, Faction, TeamList, UnitState } from '../types.js'
+import { defaultBuildings, type BoardBuilding, type SeatId } from './board.js'
+
+export type MatchStatus = 'lobby' | 'setup' | 'playing' | 'finished'
+export type PlayMode = 'local' | 'online'
+export type MatchPhase = 'action' | 'recovery'
+
+export interface MatchPlayer {
+  uid: string | null
+  name: string
+  faction: Faction | null
+  ready: boolean
+}
+
+export interface DiceRollView {
+  faces: number[]
+  modified: number[]
+  modifier: number
+  formula: string
+  abilityName: string
+  energySpent: number
+  hits: number
+  damage: number
+  crits: number[]
+  kind: AttackKind | 'generic'
+  /** Rolling unit (absent on rolls made before targeting existed). */
+  unitId?: string
+  abilityId?: string
+  /** Declared target; damage/healing is applied to it when the roll resolves. */
+  targetUnitId?: string | null
+  /** Target's Defense for this attack (including a spent Shield). */
+  defense?: number
+  /** Target's Armor, subtracted from hits. */
+  armor?: number
+  /**
+   * True while the attacker may still reroll dice (rules 11-combat "Reroll"); the result is
+   * applied by `resolveRoll`. False/absent once resolved or for untargeted rolls.
+   */
+  pending?: boolean
+  /** Dice rerolled so far for this roll. */
+  rerolls?: number
+}
+
+/** An objective token on the board (Control Point: the center square of a building). */
+export interface ObjectiveMarker {
+  id: string
+  buildingId: string
+  x: number
+  y: number
+}
+
+export type MatchWinner = SeatId | 'draw'
+export type MatchEndReason = 'rounds' | 'wipeout'
+
+export interface EpicZone {
+  deck: string[]
+  hand: string[]
+  discard: string[]
+}
+
+export interface LogEntry {
+  id: string
+  text: string
+  at: number
+}
+
+/**
+ * The unit currently mid-activation. Movement is measured from `origin` with the budgets
+ * captured when the activation began, so a unit can re-move during the same activation
+ * (e.g. undo a step) without paying twice.
+ */
+export interface ActivationState {
+  unitId: string
+  origin: { x: number; y: number }
+  freeBudget: number
+  energyBudget: number
+  abilityEnergySpent: number
+}
+
+/** Fully serializable match state (JSON-safe: no Maps, Sets, Dates or functions). */
+export interface MatchState {
+  id: string
+  code: string
+  contentVersion: string
+  status: MatchStatus
+  playMode: PlayMode
+  players: Record<SeatId, MatchPlayer>
+  lists: Record<SeatId, TeamList | null>
+  buildings: BoardBuilding[]
+  round: number
+  phase: MatchPhase
+  activeSeat: SeatId
+  scenarioId: string | null
+  scores: Record<SeatId, number>
+  units: UnitState[]
+  epics: Record<SeatId, EpicZone>
+  /** Newest entry first. */
+  log: LogEntry[]
+  /** Monotonic counter used to mint unique log ids. */
+  logSeq: number
+  lastRoll: DiceRollView | null
+  /** In-progress activation, or null between activations. */
+  activation: ActivationState | null
+  /** Scenario objective tokens on the board, placed when setup is confirmed. */
+  objectives: ObjectiveMarker[]
+  /** Objective tokens each seat has earned (each worth the scenario's objectivePoints). */
+  objectiveTokens: Record<SeatId, number>
+  /** Set when status becomes 'finished'. */
+  winner: MatchWinner | null
+  endReason: MatchEndReason | null
+}
+
+export function emptyEpicZone(): EpicZone {
+  return { deck: [], hand: [], discard: [] }
+}
+
+export interface CreateMatchOptions {
+  code: string
+  /** Defaults to `local-${code}`. */
+  id?: string
+  hostName?: string
+  playMode?: PlayMode
+  now: number
+}
+
+/** A fresh lobby. Callers supply the room code (generated outside the pure engine). */
+export function createMatchState(opts: CreateMatchOptions): MatchState {
+  const { code } = opts
+  const state: MatchState = {
+    id: opts.id ?? `local-${code}`,
+    code,
+    contentVersion: contentVersion.version,
+    status: 'lobby',
+    playMode: 'local',
+    players: {
+      A: { uid: 'local-a', name: opts.hostName ?? 'Host', faction: null, ready: false },
+      B: { uid: 'local-b', name: 'Player B', faction: null, ready: false },
+    },
+    lists: { A: null, B: null },
+    buildings: defaultBuildings(),
+    round: 1,
+    phase: 'action',
+    activeSeat: 'A',
+    scenarioId: 'control-point',
+    scores: { A: 0, B: 0 },
+    units: [],
+    epics: { A: emptyEpicZone(), B: emptyEpicZone() },
+    log: [{ id: '1', text: `Room ${code} created`, at: opts.now }],
+    logSeq: 1,
+    lastRoll: null,
+    activation: null,
+    objectives: [],
+    objectiveTokens: { A: 0, B: 0 },
+    winner: null,
+    endReason: null,
+  }
+  if (opts.playMode === 'online') {
+    state.playMode = 'online'
+    state.players.B.uid = null
+    state.players.B.name = ''
+  }
+  return state
+}
+
+/**
+ * Deep clone for plain JSON-like data. Unlike structuredClone it also works on Vue
+ * reactive proxies, which is how the web store holds state.
+ */
+export function clonePlain<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map((v) => clonePlain(v)) as T
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(value)) {
+    const v = (value as Record<string, unknown>)[k]
+    if (v !== undefined) out[k] = clonePlain(v)
+  }
+  return out as T
+}
+
+/** Random 6-character room code from an unambiguous alphabet. */
+export function generateRoomCode(rng: () => number): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let s = ''
+  for (let i = 0; i < 6; i++) s += alphabet[Math.floor(rng() * alphabet.length)]
+  return s
+}

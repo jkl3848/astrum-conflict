@@ -1,0 +1,576 @@
+import { defineStore } from 'pinia'
+import { computed, ref, toRaw } from 'vue'
+import {
+  abilityNeedsTarget,
+  abilityTargets,
+  applyAction,
+  canActWith as canActWithSel,
+  canEditSeat as canEditSeatSel,
+  canPlayEpicNow as canPlayEpicNowSel,
+  canSeeEpicHand as canSeeEpicHandSel,
+  canStart as canStartSel,
+  createMatchState,
+  findUnit,
+  firstReadyUnit,
+  generateRoomCode,
+  pendingRoll as pendingRollSel,
+  reachCellsFor,
+  unitAbilities,
+  viewMatchState,
+  type Ability,
+  type ApplyResult,
+  type Faction,
+  type MatchAction,
+  type MatchEvent,
+  type MatchState,
+  type MatchPlayer,
+  type MatchStatus,
+  type PrivateSeatState,
+  type PublicMatchState,
+  type SeatId,
+  type StatusId,
+  type TeamList,
+  type UnitState,
+} from '@astrum/game'
+import { firebaseConfigured } from '../firebase'
+import {
+  createOnlineGame,
+  joinOnlineGame,
+  onlineErrorMessage,
+  sendAction,
+  watchGame,
+  type SeatTicket,
+} from './onlineSession'
+
+// Game rules live in @astrum/game (applyAction + selectors). This store only holds the
+// current match state plus UI state (selection, which seat this device is), and turns
+// component calls into MatchActions.
+//
+// Local hotseat: actions run through the reducer right here.
+// Online: the server owns the state. `game` is rebuilt from Firestore snapshots of the public
+// game doc + this player's private doc, and actions go to the `dispatch` callable. The local
+// reducer still runs first, against a predicted state, for instant validation and UI reactions.
+
+export type GameStatus = MatchStatus
+export type Seat = MatchPlayer
+export type LocalGame = MatchState
+export type { DiceRollView, EpicZone, ReachCell, TargetOption } from '@astrum/game'
+export type TargetState = 'valid' | 'invalid' | null
+
+export const useGameStore = defineStore('game', () => {
+  const game = ref<LocalGame | null>(null)
+  const selectedUnitId = ref<string | null>(null)
+  const selectedBuildingId = ref<string | null>(null)
+  const mode = ref<'offline' | 'online'>('offline')
+  const mySeat = ref<SeatId | null>('A')
+
+  // --- online session ------------------------------------------------------------
+  const onlineAvailable = firebaseConfigured
+  /** The online room this device is in, or null for local play. */
+  const online = ref<SeatTicket | null>(null)
+  const onlineState = ref<'idle' | 'connecting' | 'live' | 'error'>('idle')
+  /** Connection / join problems (full game, not found...). */
+  const onlineError = ref<string | null>(null)
+  /** Last move the server (or local pre-validation) rejected. */
+  const actionError = ref<string | null>(null)
+  let unsubscribe: (() => void) | null = null
+  let sessionSeq = 0
+  let lastPublic: { state: PublicMatchState; version: number } | null = null
+  let lastPrivate: PrivateSeatState | null = null
+  /** Local prediction used to validate actions queued before the server caught up. */
+  let predicted: MatchState | null = null
+  let inFlight = 0
+  let awaitedVersion = 0
+  let sendChain: Promise<unknown> = Promise.resolve()
+  const serverVersion = ref(0)
+
+  const selectedUnit = computed(() => (game.value ? findUnit(game.value, selectedUnitId.value) : null))
+  const activatingUnitId = computed(() => game.value?.activation?.unitId ?? null)
+  const reachCells = computed(() => (game.value ? reachCellsFor(game.value, selectedUnitId.value) : []))
+  const reachableKeys = computed(() => new Set(reachCells.value.map((c) => c.key)))
+  /** Attack/heal ability waiting for the player to pick a target (selected unit's). */
+  const targetingAbilityId = ref<string | null>(null)
+  const targetingAbility = computed(() => {
+    const u = selectedUnit.value
+    if (!u || !targetingAbilityId.value) return null
+    return unitAbilities(u).find((a) => a.id === targetingAbilityId.value) ?? null
+  })
+  const targetOptions = computed(() =>
+    game.value && targetingAbilityId.value
+      ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
+      : [],
+  )
+  /** Last rejected target choice, shown next to the target list. */
+  const targetError = ref<string | null>(null)
+  const pendingRoll = computed(() => (game.value ? pendingRollSel(game.value) : null))
+
+  /** Run an action through the rules engine and adopt the resulting state. */
+  function dispatch(action: MatchAction): ApplyResult | null {
+    if (!game.value) return null
+    if (online.value) return dispatchOnline(action)
+    const result = applyAction(toRaw(game.value), action, {
+      rng: Math.random,
+      now: Date.now,
+      // Local hotseat: one device plays both seats, so no actor restrictions apply.
+      actor: game.value.playMode === 'local' ? null : mySeat.value,
+    })
+    // Rejected actions may still carry feedback log entries, so adopt the state either way.
+    game.value = result.state
+    for (const e of result.events) reactToEvent(e, result.state)
+    return result
+  }
+
+  /**
+   * Validate locally (instant feedback, UI reactions), then send to the server. Sends are
+   * serialized so a chain like resolve-roll-then-move arrives in order.
+   */
+  function dispatchOnline(action: MatchAction): ApplyResult | null {
+    const ticket = online.value
+    if (!ticket || !game.value) return null
+    const base = predicted ?? toRaw(game.value)
+    const result = applyAction(base, action, { rng: Math.random, now: Date.now, actor: mySeat.value })
+    if (!result.ok) {
+      showActionError(result.error)
+      return result
+    }
+    actionError.value = null
+    predicted = result.state
+    inFlight += 1
+    for (const e of result.events) reactToEvent(e, result.state)
+    const session = sessionSeq
+    sendChain = sendChain
+      .then(() => sendAction(ticket.gameId, action))
+      .then((res) => {
+        if (session !== sessionSeq) return
+        awaitedVersion = Math.max(awaitedVersion, res.version)
+      })
+      .catch((err) => {
+        if (session !== sessionSeq) return
+        showActionError(onlineErrorMessage(err))
+        // The prediction is wrong now; fall back to the server state.
+        awaitedVersion = 0
+        predicted = null
+      })
+      .finally(() => {
+        if (session !== sessionSeq) return
+        inFlight -= 1
+        settlePrediction()
+      })
+    return result
+  }
+
+  let errorTimer: ReturnType<typeof setTimeout> | null = null
+  function showActionError(message: string) {
+    actionError.value = message
+    if (errorTimer) clearTimeout(errorTimer)
+    errorTimer = setTimeout(() => {
+      if (actionError.value === message) actionError.value = null
+    }, 6000)
+  }
+
+  /** Drop the prediction once every sent action is reflected in a snapshot. */
+  function settlePrediction() {
+    if (inFlight === 0 && serverVersion.value >= awaitedVersion) predicted = null
+  }
+
+  function rebuildOnlineView() {
+    if (!lastPublic) return
+    const pub = lastPublic.state
+    const uidSeat = online.value?.seat ?? null
+    mySeat.value = uidSeat
+    game.value = viewMatchState(pub, lastPrivate, uidSeat)
+  }
+
+  async function connect(ticket: SeatTicket) {
+    leaveOnline()
+    const session = ++sessionSeq
+    game.value = null
+    online.value = ticket
+    mySeat.value = ticket.seat
+    mode.value = 'online'
+    onlineState.value = 'connecting'
+    try {
+      const unsub = await watchGame(ticket.gameId, {
+        onPublic: (snap) => {
+          if (session !== sessionSeq) return
+          const prevStatus = lastPublic?.state.status
+          const prevSeat = lastPublic?.state.activeSeat
+          lastPublic = snap
+          serverVersion.value = snap.version
+          onlineState.value = 'live'
+          rebuildOnlineView()
+          if (prevStatus && prevStatus !== snap.state.status) {
+            // Mirror the local reactions for transitions the other player triggered.
+            if (snap.state.status === 'setup') reactToEvent({ type: 'matchStarted' }, game.value!)
+            if (snap.state.status === 'playing') reactToEvent({ type: 'setupConfirmed' }, game.value!)
+          } else if (snap.state.status === 'playing' && prevSeat && prevSeat !== snap.state.activeSeat) {
+            const nextSeat = snap.state.activeSeat
+            reactToEvent({ type: 'activationEnded', unitId: '', nextSeat, newRound: false }, game.value!)
+          }
+          settlePrediction()
+        },
+        onPrivate: (priv) => {
+          if (session !== sessionSeq) return
+          lastPrivate = priv
+          rebuildOnlineView()
+        },
+        onError: (err) => {
+          if (session !== sessionSeq) return
+          onlineState.value = 'error'
+          onlineError.value = onlineErrorMessage(err)
+        },
+      })
+      if (session !== sessionSeq) unsub()
+      else unsubscribe = unsub
+    } catch (err) {
+      if (session !== sessionSeq) return
+      onlineState.value = 'error'
+      onlineError.value = onlineErrorMessage(err)
+    }
+  }
+
+  /** Host a new online room. Returns its code, or null on failure (see onlineError). */
+  async function createOnline(name = 'Host'): Promise<string | null> {
+    onlineError.value = null
+    onlineState.value = 'connecting'
+    try {
+      const ticket = await createOnlineGame(name)
+      await connect(ticket)
+      return ticket.code
+    } catch (err) {
+      onlineState.value = 'error'
+      onlineError.value = onlineErrorMessage(err)
+      return null
+    }
+  }
+
+  /** Join (or rejoin after a refresh) the room with this code. */
+  async function joinOnline(code: string, name = 'Guest'): Promise<boolean> {
+    onlineError.value = null
+    if (!onlineAvailable) {
+      onlineState.value = 'error'
+      onlineError.value = 'Online play is not configured on this site.'
+      return false
+    }
+    onlineState.value = 'connecting'
+    try {
+      const ticket = await joinOnlineGame(code.trim().toUpperCase(), name)
+      await connect(ticket)
+      return onlineError.value === null
+    } catch (err) {
+      onlineState.value = 'error'
+      onlineError.value = onlineErrorMessage(err)
+      return false
+    }
+  }
+
+  /** Stop listening and forget the online room (the server game is left as is). */
+  function leaveOnline() {
+    sessionSeq += 1
+    unsubscribe?.()
+    unsubscribe = null
+    const wasOnline = Boolean(online.value)
+    online.value = null
+    lastPublic = null
+    lastPrivate = null
+    predicted = null
+    inFlight = 0
+    awaitedVersion = 0
+    serverVersion.value = 0
+    sendChain = Promise.resolve()
+    actionError.value = null
+    if (wasOnline) {
+      game.value = null
+      mode.value = 'offline'
+      mySeat.value = 'A'
+      onlineState.value = 'idle'
+    }
+  }
+
+  function reactToEvent(e: MatchEvent, state: MatchState) {
+    switch (e.type) {
+      case 'matchStarted':
+        selectedUnitId.value = null
+        selectedBuildingId.value = null
+        break
+      case 'setupConfirmed':
+        selectedBuildingId.value = null
+        selectedUnitId.value = firstReadyUnit(state, 'A')?.id ?? null
+        break
+      case 'epicPlayed':
+        selectedUnitId.value = e.targetUnitId
+        break
+      case 'activationEnded':
+        cancelTargeting()
+        selectedUnitId.value = firstReadyUnit(state, e.nextSeat)?.id ?? null
+        break
+      case 'matchFinished':
+        cancelTargeting()
+        break
+    }
+  }
+
+  // --- selectors bound to this device's view -------------------------------
+
+  function canActWith(u: UnitState | null) {
+    return Boolean(game.value && canActWithSel(game.value, u))
+  }
+
+  function canSeeEpicHand(seat: SeatId) {
+    return Boolean(game.value && canSeeEpicHandSel(game.value, seat, mySeat.value))
+  }
+
+  function canPlayEpicNow() {
+    return Boolean(game.value && canPlayEpicNowSel(game.value, mySeat.value))
+  }
+
+  function canEditSeat(seat: SeatId) {
+    return Boolean(game.value && canEditSeatSel(game.value, seat, mySeat.value))
+  }
+
+  function canStart() {
+    return Boolean(game.value && canStartSel(game.value))
+  }
+
+  // --- room lifecycle ----------------------------------------------------------
+
+  function createLocal(name = 'Host') {
+    leaveOnline()
+    onlineError.value = null
+    onlineState.value = 'idle'
+    const code = generateRoomCode(Math.random)
+    game.value = createMatchState({ code, hostName: name, now: Date.now() })
+    mode.value = 'offline'
+    mySeat.value = 'A'
+    selectedBuildingId.value = null
+    return code
+  }
+
+  // --- lobby ---------------------------------------------------------------------
+
+  /** Local rooms only; switching between local and online is createLocal / createOnline. */
+  function setPlayMode(playMode: 'local' | 'online') {
+    if (!game.value || online.value) return
+    mode.value = playMode === 'local' ? 'offline' : 'online'
+    dispatch({ type: 'setPlayMode', playMode })
+  }
+
+  function setReady(seat: SeatId, ready: boolean) {
+    dispatch({ type: 'setReady', seat, ready })
+  }
+
+  function setFaction(seat: SeatId, faction: Faction) {
+    dispatch({ type: 'setFaction', seat, faction })
+  }
+
+  function assignTeam(seat: SeatId, list: TeamList) {
+    dispatch({ type: 'assignTeam', seat, list })
+  }
+
+  function clearTeam(seat: SeatId) {
+    dispatch({ type: 'clearTeam', seat })
+  }
+
+  function startMatch() {
+    dispatch({ type: 'startMatch' })
+  }
+
+  function quickStart() {
+    dispatch({ type: 'quickStart' })
+  }
+
+  // --- setup ---------------------------------------------------------------------
+
+  function selectBuilding(id: string) {
+    selectedUnitId.value = null
+    selectedBuildingId.value = selectedBuildingId.value === id ? null : id
+  }
+
+  function clearBuildingSelection() {
+    selectedBuildingId.value = null
+  }
+
+  function moveBuildingTo(x: number, y: number) {
+    if (!selectedBuildingId.value) return
+    dispatch({ type: 'moveBuilding', buildingId: selectedBuildingId.value, x, y })
+  }
+
+  function rotateBuildingEntrance() {
+    if (!selectedBuildingId.value) return
+    dispatch({ type: 'rotateBuildingEntrance', buildingId: selectedBuildingId.value })
+  }
+
+  function confirmSetup() {
+    dispatch({ type: 'confirmSetup' })
+  }
+
+  // --- play ------------------------------------------------------------------------
+
+  function selectUnit(id: string) {
+    // While choosing a target, clicking another unit (board or list) targets it.
+    if (targetingAbilityId.value && id !== selectedUnitId.value) {
+      chooseTarget(id)
+      return
+    }
+    if (id !== selectedUnitId.value) cancelTargeting()
+    selectedUnitId.value = id
+    selectedBuildingId.value = null
+  }
+
+  function cancelTargeting() {
+    targetingAbilityId.value = null
+    targetError.value = null
+  }
+
+  /** Apply a roll still open for rerolls before the acting player does something else. */
+  function resolvePendingRoll() {
+    if (pendingRoll.value) dispatch({ type: 'resolveRoll' })
+  }
+
+  function moveSelectedTo(x: number, y: number) {
+    if (!selectedUnitId.value) return
+    // Clicks on units also reach the grid; only legal destinations do anything.
+    if (!reachableKeys.value.has(`${x},${y}`)) return
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'moveUnit', unitId: selectedUnitId.value, x, y })
+  }
+
+  /** Attack/heal abilities enter targeting mode; others are used right away. */
+  function useAbility(ability: Ability) {
+    if (!selectedUnitId.value) return
+    if (abilityNeedsTarget(ability)) {
+      const same = targetingAbilityId.value === ability.id
+      cancelTargeting()
+      if (!same) targetingAbilityId.value = ability.id
+      return
+    }
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id })
+  }
+
+  function chooseTarget(targetUnitId: string) {
+    const abilityId = targetingAbilityId.value
+    if (!abilityId || !selectedUnitId.value) return
+    const option = targetOptions.value.find((o) => o.unitId === targetUnitId)
+    if (option?.reason) {
+      targetError.value = option.reason
+      return
+    }
+    resolvePendingRoll()
+    const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetUnitId })
+    if (res?.ok) cancelTargeting()
+    else targetError.value = res?.error ?? null
+  }
+
+  function targetStateFor(unitId: string): TargetState {
+    if (!targetingAbilityId.value) return null
+    const option = targetOptions.value.find((o) => o.unitId === unitId)
+    if (!option) return null
+    return option.reason ? 'invalid' : 'valid'
+  }
+
+  function rerollDice(indices: number[]) {
+    dispatch({ type: 'rerollDice', indices })
+  }
+
+  function applyRoll() {
+    dispatch({ type: 'resolveRoll' })
+  }
+
+  function defend() {
+    if (!selectedUnitId.value) return
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'defend', unitId: selectedUnitId.value })
+  }
+
+  function rollAttack(abilityDice: number, modifier = 0) {
+    if (!selectedUnitId.value) return
+    resolvePendingRoll()
+    dispatch({ type: 'rollAttack', unitId: selectedUnitId.value, dice: abilityDice, modifier })
+  }
+
+  function endActivation() {
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'endActivation', unitId: selectedUnitId.value })
+  }
+
+  function playEpic(cardId: string) {
+    resolvePendingRoll()
+    dispatch({ type: 'playEpic', cardId, targetUnitId: selectedUnitId.value })
+  }
+
+  function drawEpicForSeat(seat: SeatId) {
+    dispatch({ type: 'drawEpic', seat })
+  }
+
+  function adjustStat(unitId: string, stat: 'hp' | 'energy', delta: number) {
+    dispatch({ type: 'adjustStat', unitId, stat, delta })
+  }
+
+  function toggleStatus(unitId: string, status: StatusId) {
+    dispatch({ type: 'toggleStatus', unitId, status })
+  }
+
+  return {
+    game,
+    selectedUnitId,
+    selectedUnit,
+    selectedBuildingId,
+    activatingUnitId,
+    reachableKeys,
+    reachCells,
+    targetingAbilityId,
+    targetingAbility,
+    targetOptions,
+    targetError,
+    pendingRoll,
+    cancelTargeting,
+    chooseTarget,
+    targetStateFor,
+    rerollDice,
+    applyRoll,
+    defend,
+    canActWith,
+    canSeeEpicHand,
+    canPlayEpicNow,
+    mode,
+    mySeat,
+    dispatch,
+    createLocal,
+    createOnline,
+    joinOnline,
+    leaveOnline,
+    online,
+    onlineAvailable,
+    onlineState,
+    onlineError,
+    actionError,
+    setPlayMode,
+    canEditSeat,
+    setReady,
+    setFaction,
+    assignTeam,
+    clearTeam,
+    canStart,
+    startMatch,
+    confirmSetup,
+    selectBuilding,
+    clearBuildingSelection,
+    moveBuildingTo,
+    rotateBuildingEntrance,
+    quickStart,
+    selectUnit,
+    moveSelectedTo,
+    adjustStat,
+    toggleStatus,
+    useAbility,
+    playEpic,
+    drawEpicForSeat,
+    rollAttack,
+    endActivation,
+  }
+})

@@ -1,0 +1,17 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Art is private: only signed-in clients may read. App Check is not
+    // visible to rules; enforce it on Storage in the Firebase console.
+    // Prefer getBlob() via the Storage SDK (not public download URLs).
+    // Uploads happen out of band (scripts/upload-assets.ts / gsutil).
+    match /art/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
