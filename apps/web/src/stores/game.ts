@@ -515,6 +515,10 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'toggleStatus', unitId, status })
   }
 
+  function adjustStatus(unitId: string, status: StatusId, delta: number) {
+    dispatch({ type: 'adjustStatus', unitId, status, delta })
+  }
+
   return {
     game,
     selectedUnitId,
@@ -567,6 +571,7 @@ export const useGameStore = defineStore('game', () => {
     moveSelectedTo,
     adjustStat,
     toggleStatus,
+    adjustStatus,
     useAbility,
     playEpic,
     drawEpicForSeat,

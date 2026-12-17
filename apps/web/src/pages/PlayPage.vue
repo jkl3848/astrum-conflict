@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getCharacter, type Faction, type StatusId, type TeamList } from '@astrum/game'
+import { getCharacter, statusCap, type Faction, type StatusId, type TeamList } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 import { useRulesDrawer } from '../stores/rulesDrawer'
 import GameBoard from '../board/GameBoard.vue'
@@ -29,7 +29,9 @@ watch(displayName, (name) => {
   }
 })
 const shareNote = ref('')
-const statusKeys: StatusId[] = ['bleed', 'slow', 'stunned', 'shield', 'stealth']
+const statusKeys: StatusId[] = ['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']
+/** Bleed and Heat stack: click adds a token, the − button removes one. Others toggle. */
+const stacks = (s: StatusId) => statusCap(s) > 1
 
 const bothTeamsReady = computed(() => store.canStart())
 const playMode = computed(() => store.game?.playMode ?? 'local')
@@ -368,14 +370,24 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
               <span class="text-[var(--color-energy)]">{{ u.energy }}/{{ u.maxEnergy }}</span>
             </div>
             <div class="mt-1 flex flex-wrap gap-1">
-              <button
-                v-for="s in statusKeys"
-                :key="s"
-                type="button"
-                class="rounded border border-white/20 px-1 text-[10px] uppercase"
-                :class="u.statuses[s] ? 'bg-[var(--color-banner)] text-black' : ''"
-                @click.stop="store.toggleStatus(u.id, s)"
-              >{{ s }}</button>
+              <span v-for="s in statusKeys" :key="s" class="inline-flex">
+                <button
+                  type="button"
+                  class="rounded border border-white/20 px-1 text-[10px] uppercase"
+                  :class="[u.statuses[s] ? 'bg-[var(--color-banner)] text-black' : '', stacks(s) && u.statuses[s] ? 'rounded-r-none' : '']"
+                  :title="stacks(s) ? `Add 1 ${s}` : `Toggle ${s}`"
+                  :data-testid="`status-${u.id}-${s}`"
+                  @click.stop="stacks(s) ? store.adjustStatus(u.id, s, 1) : store.toggleStatus(u.id, s)"
+                >{{ s }}<span v-if="stacks(s) && u.statuses[s]" class="ml-1 font-bold">{{ u.statuses[s] }}</span></button>
+                <button
+                  v-if="stacks(s) && u.statuses[s]"
+                  type="button"
+                  class="rounded-r border border-l-0 border-white/20 px-1 text-[10px]"
+                  :title="`Remove 1 ${s}`"
+                  :aria-label="`Remove 1 ${s}`"
+                  @click.stop="store.adjustStatus(u.id, s, -1)"
+                >−</button>
+              </span>
             </div>
           </div>
         </aside>

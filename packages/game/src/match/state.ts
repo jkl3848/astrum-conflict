@@ -67,14 +67,17 @@ export interface LogEntry {
 
 /**
  * The unit currently mid-activation. Movement is measured from `origin` with the budgets
- * captured when the activation began, so a unit can re-move during the same activation
- * (e.g. undo a step) without paying twice.
+ * captured when the activation began, so a unit can re-move (e.g. undo a step) without
+ * paying twice. Spending Energy on an action moves `origin` to where the unit stands and
+ * resets the budgets to what is left, so movement after acting is paid from there.
  */
 export interface ActivationState {
   unitId: string
   origin: { x: number; y: number }
   freeBudget: number
+  /** Energy available for movement measured from `origin`. */
   energyBudget: number
+  /** Energy spent on actions (abilities, rerolls, Defend) this activation, for display. */
   abilityEnergySpent: number
 }
 

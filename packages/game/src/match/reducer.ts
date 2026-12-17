@@ -95,7 +95,7 @@ const TURN_ACTIONS: readonly MatchActionType[] = [
   'playEpic',
 ]
 /** Manual trackers: allowed for either seat while playing. */
-const TRACKER_ACTIONS: readonly MatchActionType[] = ['drawEpic', 'adjustStat', 'toggleStatus']
+const TRACKER_ACTIONS: readonly MatchActionType[] = ['drawEpic', 'adjustStat', 'toggleStatus', 'adjustStatus']
 
 /**
  * Who may take `action` in the match's current status. `actor` is the seat of the player
@@ -129,7 +129,8 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
         if (actor !== 'A') return 'Only the host can do that.'
         break
       case 'adjustStat':
-      case 'toggleStatus': {
+      case 'toggleStatus':
+      case 'adjustStatus': {
         const u = findUnit(state, action.unitId)
         if (u && u.seat !== actor) return 'You can only adjust your own units.'
         break
@@ -188,6 +189,8 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return adjustStat(tx, action.unitId, action.stat, action.delta)
     case 'toggleStatus':
       return toggleStatus(tx, action.unitId, action.status)
+    case 'adjustStatus':
+      return adjustStatus(tx, action.unitId, action.status, action.delta)
     default: {
       const never: never = action
       return `Unknown action ${(never as { type: string }).type}`
@@ -411,11 +414,20 @@ function beginActivation(tx: Tx, u: UnitState) {
   tx.events.push({ type: 'activationBegan', unitId: u.id })
 }
 
-/** Spend energy on something other than movement during the unit's activation. */
+/**
+ * Spend energy on something other than movement during the unit's activation. Acting
+ * commits the movement made so far: later movement is measured from where the unit now
+ * stands with what it has left, so it cannot step back to its start for free after acting.
+ */
 function spendActionEnergy(tx: Tx, u: UnitState, amount: number) {
   beginActivation(tx, u)
-  tx.s.activation!.abilityEnergySpent += amount
   u.energy -= amount
+  const act = tx.s.activation!
+  act.origin = { x: u.pos.x, y: u.pos.y }
+  // Slow: cannot take free movement.
+  act.freeBudget = u.statuses.slow ? 0 : u.freeMoveRemaining
+  act.energyBudget = u.energy
+  act.abilityEnergySpent += amount
 }
 
 function rejectIfRollPending(tx: Tx): string | undefined {
@@ -443,7 +455,7 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   const act = s.activation!
   const freeUsed = Math.min(act.freeBudget, cost)
   const energyUsed = Math.max(0, cost - act.freeBudget)
-  const energyAvail = Math.max(0, act.energyBudget - act.abilityEnergySpent)
+  const energyAvail = act.energyBudget
   if (energyUsed > energyAvail) return 'Not enough energy to move there.'
   u.freeMoveRemaining = act.freeBudget - freeUsed
   u.energy = energyAvail - energyUsed
@@ -934,6 +946,41 @@ function toggleStatus(tx: Tx, unitId: string, status: StatusId): HandlerResult {
   u.statuses[status] = 1
   // Stunned: remove all Energy.
   if (status === 'stunned') u.energy = 0
+}
+
+/** Most tokens of `status` a unit can hold: the status's max, or unbounded if it stacks. */
+export function statusCap(status: StatusId): number {
+  const def = allStatuses.find((d) => d.id === status)
+  if (def?.max !== undefined) return def.max
+  return def?.stacks ? MAX_STATUS_TOKENS : 1
+}
+
+/** Practical ceiling for stacking statuses, so a runaway client cannot inflate state. */
+export const MAX_STATUS_TOKENS = 20
+
+function adjustStatus(tx: Tx, unitId: string, status: StatusId, delta: number): HandlerResult {
+  const u = findUnit(tx.s, unitId)
+  if (!u) return 'Unknown unit.'
+  if (!Number.isInteger(delta) || delta === 0) return 'Choose how many tokens to add or remove.'
+  const current = u.statuses[status] ?? 0
+  if (delta > 0 && isImmune(u, status)) {
+    log(tx, `${charName(u)} is immune to ${status}.`)
+    return `Unit is immune to ${status}.`
+  }
+  const cap = statusCap(status)
+  const next = Math.max(0, Math.min(cap, current + delta))
+  if (next === current) {
+    if (delta > 0) {
+      log(tx, `${charName(u)} already has the most ${status} tokens (${cap}).`)
+      return `At most ${cap} ${status} token${cap === 1 ? '' : 's'}.`
+    }
+    return `${charName(u)} has no ${status} tokens.`
+  }
+  if (next === 0) delete u.statuses[status]
+  else u.statuses[status] = next
+  // Stunned: remove all Energy.
+  if (status === 'stunned' && next > 0) u.energy = 0
+  log(tx, `${charName(u)} ${next > current ? 'gains' : 'loses'} ${Math.abs(next - current)} ${status} (${next}).`)
 }
 
 /**

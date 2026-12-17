@@ -41,6 +41,8 @@ export type MatchAction =
   // Manual trackers (no turn restrictions)
   | { type: 'adjustStat'; unitId: string; stat: 'hp' | 'energy'; delta: number }
   | { type: 'toggleStatus'; unitId: string; status: StatusId }
+  /** Add or remove status tokens; stacking statuses (Bleed, Heat) can hold several. */
+  | { type: 'adjustStatus'; unitId: string; status: StatusId; delta: number }
 
 export type MatchActionType = MatchAction['type']
 

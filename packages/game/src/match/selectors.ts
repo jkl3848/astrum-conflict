@@ -48,7 +48,7 @@ export function moveAnchor(state: MatchState, unit: UnitState): MoveAnchor {
       x: act.origin.x,
       y: act.origin.y,
       free: act.freeBudget,
-      energy: Math.max(0, act.energyBudget - act.abilityEnergySpent),
+      energy: act.energyBudget,
     }
   }
   // Slow: cannot take free movement.

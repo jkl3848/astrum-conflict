@@ -233,6 +233,36 @@ describe('movement', () => {
     expect(s.log[0].text).toMatch(/back to start/)
   })
 
+  it('acting commits movement: moving afterwards is paid from where the unit stands', () => {
+    let s = placeAt(playing(), [WOLFFE, 0, 3])
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 })
+    expect(unit(s, EAGLE)).toMatchObject({ freeMoveRemaining: 0, energy: 6 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0, 0]) }))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, EAGLE).energy).toBe(4)
+    expect(s.activation).toMatchObject({ origin: { x: 0, y: 2 }, freeBudget: 0, energyBudget: 4 })
+    // Stepping back to the start square is no longer free.
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 0 })
+    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 0 }, freeMoveRemaining: 0, energy: 2 })
+    expect(reachableFor(s, EAGLE).has('0,3')).toBe(false)
+  })
+
+  it('acting before moving keeps the free movement', () => {
+    let s = placeAt(playing(), [WOLFFE, 0, 1])
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0, 0]) }))
+    s = ok(s, { type: 'resolveRoll' })
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 2, y: 1 })
+    expect(unit(s, EAGLE)).toMatchObject({ freeMoveRemaining: 0, energy: 4 })
+  })
+
+  it('a Slowed unit gets no free movement after acting either', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, { statuses: { slow: 1 } })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0, 0]) }))
+    s = ok(s, { type: 'resolveRoll' })
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 1, y: 1 })
+    expect(unit(s, EAGLE).energy).toBe(3)
+  })
+
   it('rejects moves beyond the budget and moves onto allies', () => {
     const s = playing()
     // free 2 + 6 energy = 8 squares
@@ -752,6 +782,29 @@ describe('downed units score once', () => {
     s = ok(s, { type: 'resolveRoll' })
     expect(unit(s, WOLFFE).downed).toBe(true)
     expect(s.scores.A).toBe(130)
+  })
+
+  it('stacking statuses hold several tokens; others are capped at 1', () => {
+    let s = ok(playing(), { type: 'adjustStatus', unitId: EAGLE, status: 'bleed', delta: 1 })
+    s = ok(s, { type: 'adjustStatus', unitId: EAGLE, status: 'bleed', delta: 2 })
+    expect(unit(s, EAGLE).statuses.bleed).toBe(3)
+    s = ok(s, { type: 'adjustStatus', unitId: EAGLE, status: 'bleed', delta: -1 })
+    expect(unit(s, EAGLE).statuses.bleed).toBe(2)
+    s = ok(s, { type: 'adjustStatus', unitId: EAGLE, status: 'heat', delta: 6 })
+    expect(unit(s, EAGLE).statuses.heat).toBe(6)
+    s = ok(s, { type: 'adjustStatus', unitId: EAGLE, status: 'shield', delta: 1 })
+    expect(apply(s, { type: 'adjustStatus', unitId: EAGLE, status: 'shield', delta: 1 }).ok).toBe(false)
+    s = ok(s, { type: 'adjustStatus', unitId: EAGLE, status: 'bleed', delta: -5 })
+    expect(unit(s, EAGLE).statuses.bleed).toBeUndefined()
+    expect(apply(s, { type: 'adjustStatus', unitId: JACK, status: 'bleed', delta: 1 }).ok).toBe(false)
+    s = ok(s, { type: 'adjustStatus', unitId: EAGLE, status: 'stunned', delta: 1 })
+    expect(unit(s, EAGLE).energy).toBe(0)
+  })
+
+  it('stacked Bleed deals 1 damage per token in Recovery', () => {
+    let s = ok(playing(), { type: 'adjustStatus', unitId: EAGLE, status: 'bleed', delta: 2 })
+    const { state } = finishRound(s)
+    expect(unit(state, EAGLE)).toMatchObject({ hp: 3, statuses: { bleed: 1 } })
   })
 
   it('manual stats respect Stunned and Immune', () => {

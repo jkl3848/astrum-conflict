@@ -68,6 +68,12 @@ const actionSchema = z.discriminatedUnion('type', [
     delta: z.number().int().min(-50).max(50),
   }),
   z.object({ type: z.literal('toggleStatus'), unitId: id, status: z.enum(STATUS_IDS) }),
+  z.object({
+    type: z.literal('adjustStatus'),
+    unitId: id,
+    status: z.enum(STATUS_IDS),
+    delta: z.number().int().min(-20).max(20),
+  }),
 ])
 
 export type ParseActionResult = { ok: true; action: MatchAction } | { ok: false; error: string }
@@ -106,6 +112,7 @@ export const ONLINE_CLIENT_ACTIONS: readonly MatchActionType[] = [
   'drawEpic',
   'adjustStat',
   'toggleStatus',
+  'adjustStatus',
 ]
 
 let listCtx: Parameters<typeof validateTeam>[1] | null = null

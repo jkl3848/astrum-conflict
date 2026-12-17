@@ -33,7 +33,8 @@ const hint = computed(() => {
   if (store.activatingUnitId) {
     const acting = g.units.find((u) => u.id === store.activatingUnitId)
     const name = acting ? (getCharacter(acting.characterId)?.name ?? 'this unit') : 'this unit'
-    return `Activating ${name} · Range from start · Green = free · Gold chip = energy cost`
+    const from = g.activation?.abilityEnergySpent ? 'Moves cost from where it acted' : 'Moves cost from its start square'
+    return `Activating ${name} · ${from} · Green = free · Gold chip = energy cost`
   }
   if (!selectedUnit.value) return `${seatName}'s turn · Choose one unactivated character`
   if (selectedUnit.value.seat !== g.activeSeat) {
