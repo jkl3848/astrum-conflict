@@ -12,6 +12,27 @@ export const BUILDING_EDGE_GAP = 2
 export type SeatId = 'A' | 'B'
 export type EntranceDir = 'N' | 'S' | 'E' | 'W'
 
+/**
+ * Terrain pieces each player places during setup. The rules leave the count open; this is
+ * the default for a 24x24 board.
+ */
+export const TERRAIN_PER_PLAYER = 6
+/** Height (elevation level) of a terrain block; a Flight unit on top stands at this level. */
+export const TERRAIN_HEIGHT = 1
+
+/**
+ * A 1x1 terrain block. Blocks movement and Line of Sight; Flight units may move through it
+ * and end on top of it (rules 09-buildings-terrain, 10-movement).
+ */
+export interface TerrainPiece {
+  id: string
+  x: number
+  y: number
+  height: number
+  /** Seat that placed it during setup. */
+  owner?: SeatId | null
+}
+
 export interface BoardBuilding {
   id: string
   x: number
@@ -134,6 +155,62 @@ export function chebyshev(ax: number, ay: number, bx: number, by: number): numbe
   return Math.max(Math.abs(ax - bx), Math.abs(ay - by))
 }
 
+/**
+ * Squares within 2 of the side of a building with an Entrance (outward from the doorway
+ * side, extended 2 past each corner). Nothing else may be placed there (09-buildings-terrain).
+ */
+export function entranceApron(b: BoardBuilding): Set<string> {
+  const keys = new Set<string>()
+  const add = (x: number, y: number) => keys.add(cellKey(x, y))
+  for (let d = 1; d <= BUILDING_EDGE_GAP; d++) {
+    for (let i = -BUILDING_EDGE_GAP; i < (b.entrance === 'N' || b.entrance === 'S' ? b.w : b.h) + BUILDING_EDGE_GAP; i++) {
+      switch (b.entrance) {
+        case 'N':
+          add(b.x + i, b.y - d)
+          break
+        case 'S':
+          add(b.x + i, b.y + b.h - 1 + d)
+          break
+        case 'W':
+          add(b.x - d, b.y + i)
+          break
+        case 'E':
+          add(b.x + b.w - 1 + d, b.y + i)
+          break
+      }
+    }
+  }
+  return keys
+}
+
+/** Whether a square is within 2 of the map edge or of a starting zone. */
+function nearEdgeOrStart(x: number, y: number): string | null {
+  if (x < BUILDING_EDGE_GAP || y < BUILDING_EDGE_GAP || x >= MAP_SIZE - BUILDING_EDGE_GAP || y >= MAP_SIZE - BUILDING_EDGE_GAP) {
+    return 'must sit at least 2 squares from the map edge'
+  }
+  for (const s of [...startingSquares('A'), ...startingSquares('B')]) {
+    if (chebyshev(x, y, s.x, s.y) <= BUILDING_EDGE_GAP) return 'cannot be within 2 squares of a starting zone'
+  }
+  return null
+}
+
+/** Why a terrain block cannot go on (x, y), or null if it can. */
+export function terrainPlacementError(
+  x: number,
+  y: number,
+  buildings: readonly BoardBuilding[],
+  terrain: readonly TerrainPiece[],
+): string | null {
+  if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) return 'Terrain must be on the board.'
+  const near = nearEdgeOrStart(x, y)
+  if (near) return `Terrain ${near}.`
+  if (buildings.some((b) => isInsideBuilding(b, x, y))) return 'Terrain cannot be placed inside a building.'
+  const k = cellKey(x, y)
+  if (buildings.some((b) => entranceApron(b).has(k))) return 'Terrain cannot be within 2 squares of a building entrance.'
+  if (terrain.some((t) => t.x === x && t.y === y)) return 'There is already terrain there.'
+  return null
+}
+
 /** Returns a human-readable reason the building cannot be placed, or null if legal. */
 export function placementError(b: BoardBuilding, others: readonly BoardBuilding[]): string | null {
   if (b.x < BUILDING_EDGE_GAP || b.y < BUILDING_EDGE_GAP) {
@@ -160,6 +237,13 @@ export function placementError(b: BoardBuilding, others: readonly BoardBuilding[
       o.y + o.h <= b.y
     )
     if (overlap) return 'Buildings cannot overlap.'
+  }
+  const mine = new Set(footprintKeys(b))
+  const myApron = entranceApron(b)
+  for (const o of others) {
+    if (footprintKeys(o).some((k) => myApron.has(k)) || [...entranceApron(o)].some((k) => mine.has(k))) {
+      return 'Buildings cannot be within 2 squares of a building entrance.'
+    }
   }
   return null
 }

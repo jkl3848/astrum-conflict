@@ -112,7 +112,9 @@ const cells = computed(() => {
     if (isStartingZone(x, y, 'A')) color = '#2f9d98'
     if (isStartingZone(x, y, 'B')) color = '#d15a5a'
     if (info) color = reachColor(info)
-    return { i, x, y, reachable: Boolean(info), color }
+    const placeable = store.placementCells.has(cellKey(x, y))
+    if (placeable) color = (x + y) % 2 === 0 ? '#9fd3f0' : '#86c3e6'
+    return { i, x, y, reachable: Boolean(info) || placeable, color }
   })
 })
 

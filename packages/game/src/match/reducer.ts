@@ -11,6 +11,9 @@ import {
   isInsideBuilding,
   otherSeat,
   placementError,
+  terrainPlacementError,
+  TERRAIN_HEIGHT,
+  TERRAIN_PER_PLAYER,
   type SeatId,
 } from './board.js'
 import { abilityNeedsTarget, freeMovementFor, unitAbilities, unitTraits } from './rules.js'
@@ -105,6 +108,8 @@ const SETUP_ACTIONS: readonly MatchActionType[] = [
   'rotateBuildingEntrance',
   'confirmSetup',
   'setScenario',
+  'placeTerrain',
+  'finishTerrain',
   'placeObjective',
 ]
 /** Actions only the active seat may take. */
@@ -142,6 +147,9 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if (t === 'setScenario' && actor !== 'B') return 'Player B chooses the scenario.'
   if (t === 'placeObjective' && state.setupSeat && actor !== state.setupSeat) {
     return `Player ${state.setupSeat} places the next objective token.`
+  }
+  if ((t === 'placeTerrain' || t === 'finishTerrain') && state.setupSeat && actor !== state.setupSeat) {
+    return `It is Player ${state.setupSeat}'s turn to place terrain.`
   }
   if (action.type === 'dropObjective') {
     const drop = state.pendingDrops?.find((d) => d.objectiveId === action.objectiveId)
@@ -203,6 +211,10 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return confirmSetup(tx)
     case 'setScenario':
       return setScenario(tx, action.scenarioId)
+    case 'placeTerrain':
+      return placeTerrain(tx, action.x, action.y)
+    case 'finishTerrain':
+      return finishTerrain(tx)
     case 'placeObjective':
       return placeObjective(tx, action)
     case 'objectiveAction':
@@ -338,6 +350,8 @@ function startMatch(tx: Tx): HandlerResult {
   s.setupStep = 'buildings'
   s.setupSeat = null
   s.objectives = []
+  s.terrain = []
+  s.terrainDone = []
   s.players.A.ready = true
   s.players.B.ready = true
   ensureLocalSeatB(s)
@@ -391,34 +405,81 @@ function setupStep(s: MatchState): SetupStep {
 
 function setScenario(tx: Tx, scenarioId: string): HandlerResult {
   const s = tx.s
-  if (setupStep(s) !== 'buildings') return 'The scenario is chosen before objective tokens are placed.'
+  if (setupStep(s) === 'objectives') return 'The scenario is chosen before objective tokens are placed.'
   const scenario = scenarioById(scenarioId)
   if (!scenario) return `Unknown scenario ${scenarioId}.`
   s.scenarioId = scenario.id
   log(tx, `${playerLabel(s, 'B')} chose the ${scenario.name} scenario.`)
 }
 
-/**
- * Lock the buildings. Scenarios with objective tokens then go to the 'objectives' step
- * (rules 18-scenarios setup); otherwise play begins.
- */
+/** Lock the buildings; players then take turns placing terrain, Player A first. */
 function confirmSetup(tx: Tx): HandlerResult {
   const s = tx.s
   if (s.status !== 'setup') return 'Not in setup.'
   if (!s.lists.A || !s.lists.B) return 'Both seats need a team.'
   if (setupStep(s) !== 'buildings') return 'Buildings are already locked.'
+  s.setupStep = 'terrain'
+  s.setupSeat = 'A'
+  s.terrain = []
+  s.terrainDone = []
+  log(tx, `Buildings locked. Take turns placing terrain (up to ${TERRAIN_PER_PLAYER} each): ${playerLabel(s, 'A')} first.`)
+  tx.events.push({ type: 'setupConfirmed' })
+}
+
+function terrainPlaced(s: MatchState, seat: SeatId): number {
+  return (s.terrain ?? []).filter((t) => t.owner === seat).length
+}
+
+function terrainFinished(s: MatchState, seat: SeatId): boolean {
+  return (s.terrainDone ?? []).includes(seat) || terrainPlaced(s, seat) >= TERRAIN_PER_PLAYER
+}
+
+/** After a terrain turn: pass to the other player unless they are done; end the step when both are. */
+function advanceTerrain(tx: Tx, seat: SeatId) {
+  const s = tx.s
+  const other = otherSeat(seat)
+  if (!terrainFinished(s, other)) s.setupSeat = other
+  else if (!terrainFinished(s, seat)) s.setupSeat = seat
+  else endTerrainStep(tx)
+}
+
+function placeTerrain(tx: Tx, x: number, y: number): HandlerResult {
+  const s = tx.s
+  if (setupStep(s) !== 'terrain' || !s.setupSeat) return 'Terrain is placed after the buildings are locked.'
+  const seat = s.setupSeat
+  if (terrainFinished(s, seat)) return 'You have finished placing terrain.'
+  const err = terrainPlacementError(x, y, s.buildings, s.terrain ?? [])
+  if (err) {
+    log(tx, err)
+    return err
+  }
+  s.terrain = [...(s.terrain ?? []), { id: `t-${(s.terrain?.length ?? 0) + 1}`, x, y, height: TERRAIN_HEIGHT, owner: seat }]
+  log(tx, `${playerLabel(s, seat)} placed terrain at ${x},${y} (${terrainPlaced(s, seat)}/${TERRAIN_PER_PLAYER}).`)
+  advanceTerrain(tx, seat)
+}
+
+function finishTerrain(tx: Tx): HandlerResult {
+  const s = tx.s
+  if (setupStep(s) !== 'terrain' || !s.setupSeat) return 'Not placing terrain.'
+  const seat = s.setupSeat
+  s.terrainDone = [...new Set([...(s.terrainDone ?? []), seat])]
+  log(tx, `${playerLabel(s, seat)} is done placing terrain.`)
+  advanceTerrain(tx, seat)
+}
+
+/** Terrain is down. Scenarios with objective tokens go to the 'objectives' step; otherwise play begins. */
+function endTerrainStep(tx: Tx) {
+  const s = tx.s
   s.objectives = []
   s.pendingDrops = []
   if (objectivesToPlace(s) > 0) {
     s.setupStep = 'objectives'
     s.setupSeat = objectivePlacer(s, 0)
-    log(tx, `Buildings locked. ${currentScenario(s)!.name}: ${playerLabel(s, s.setupSeat)} places the first objective token.`)
-    tx.events.push({ type: 'setupConfirmed' })
+    log(tx, `Terrain placed. ${currentScenario(s)!.name}: ${playerLabel(s, s.setupSeat)} places the first objective token.`)
     return
   }
   beginPlay(tx)
-  log(tx, `Buildings locked. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
-  tx.events.push({ type: 'setupConfirmed' })
+  log(tx, `Terrain placed. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
 }
 
 function placeObjective(
@@ -451,6 +512,7 @@ function beginPlay(tx: Tx) {
   const s = tx.s
   delete s.setupStep
   s.setupSeat = null
+  s.terrainDone = []
   s.status = 'playing'
   s.round = 1
   s.phase = 'action'
@@ -545,7 +607,8 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   if (energyUsed > energyAvail) return 'Not enough energy to move there.'
   u.freeMoveRemaining = act.freeBudget - freeUsed
   u.energy = energyAvail - energyUsed
-  u.pos = { x: sx, y: sy, elev: 0 }
+  // A Flight unit can end on top of terrain (10-movement), standing at its height.
+  u.pos = { x: sx, y: sy, elev: (s.terrain ?? []).find((t) => t.x === sx && t.y === sy)?.height ?? 0 }
   for (const o of s.objectives) {
     if (o.carrierUnitId === u.id) {
       o.x = sx

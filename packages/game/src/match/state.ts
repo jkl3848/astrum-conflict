@@ -1,6 +1,6 @@
 import { contentVersion } from '../content/bundle.js'
 import type { AttackKind, Faction, TeamList, UnitState } from '../types.js'
-import { defaultBuildings, type BoardBuilding, type SeatId } from './board.js'
+import { defaultBuildings, type BoardBuilding, type SeatId, type TerrainPiece } from './board.js'
 
 export type MatchStatus = 'lobby' | 'setup' | 'playing' | 'finished'
 export type PlayMode = 'local' | 'online'
@@ -56,8 +56,11 @@ export interface ObjectiveMarker {
   carrierUnitId?: string | null
 }
 
-/** Setup runs in steps: place buildings (and pick the scenario), then objective tokens. */
-export type SetupStep = 'buildings' | 'objectives'
+/**
+ * Setup runs in steps (rules 02-game-setup): place buildings, then players take turns
+ * placing terrain, then objective tokens. Player B picks the scenario before objectives.
+ */
+export type SetupStep = 'buildings' | 'terrain' | 'objectives'
 
 /**
  * A token dropped by a Downed carrier. It lies on the carrier's square until `seat` (the
@@ -110,6 +113,10 @@ export interface MatchState {
   players: Record<SeatId, MatchPlayer>
   lists: Record<SeatId, TeamList | null>
   buildings: BoardBuilding[]
+  /** Terrain blocks (absent on older states: none). */
+  terrain?: TerrainPiece[]
+  /** Seats that have finished placing terrain during the 'terrain' step. */
+  terrainDone?: SeatId[]
   round: number
   phase: MatchPhase
   activeSeat: SeatId
@@ -128,7 +135,7 @@ export interface MatchState {
   objectives: ObjectiveMarker[]
   /** Current setup step while status is 'setup' (absent on older states: 'buildings'). */
   setupStep?: SetupStep
-  /** Seat placing the next objective token during the 'objectives' step. */
+  /** Seat placing next during the 'terrain' and 'objectives' steps. */
   setupSeat?: SeatId | null
   /** Dropped tokens waiting for their player to place them. */
   pendingDrops?: PendingDrop[]

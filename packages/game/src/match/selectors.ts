@@ -81,6 +81,11 @@ export function boardWalls(state: Pick<MatchState, 'buildings'>): Set<string> {
 export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
   const blockers = emptyBlockers()
   blockers.walls = boardWalls(state)
+  for (const t of state.terrain ?? []) {
+    const k = cellKey(t.x, t.y)
+    blockers.terrain.add(k)
+    blockers.elevation.set(k, t.height)
+  }
   for (const other of state.units) {
     if (other.downed || other.id === unit.id) continue
     const k = cellKey(other.pos.x, other.pos.y)

@@ -54,7 +54,11 @@ const activeName = computed(() => {
 const turnBanner = computed(() => {
   const g = store.game
   if (!g) return ''
-  if (g.status === 'setup') return store.setupStep === 'objectives' ? 'Setup — objective tokens' : 'Setup — place buildings'
+  if (g.status === 'setup') {
+    if (store.setupStep === 'objectives') return 'Setup — objective tokens'
+    if (store.setupStep === 'terrain') return 'Setup — terrain'
+    return 'Setup — place buildings'
+  }
   if (g.status === 'finished') return 'Game over'
   return `${activeName.value}'s turn`
 })
@@ -423,6 +427,26 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
               ({{ store.game.objectives.length }} placed)
             </p>
           </div>
+          <div v-if="store.setupStep === 'terrain'" class="ink-panel p-4" data-testid="terrain-panel">
+            <h3 class="comic-title text-lg">Terrain</h3>
+            <p class="mt-1 text-sm text-white/70">
+              Take turns placing terrain blocks (up to {{ store.terrainPerPlayer }} each). Terrain blocks movement and
+              Line of Sight; Flight units can cross it and stand on top. Blue squares are legal.
+            </p>
+            <p class="mt-2 text-sm">
+              Player A {{ store.terrainCount('A') }}/{{ store.terrainPerPlayer }} ·
+              Player B {{ store.terrainCount('B') }}/{{ store.terrainPerPlayer }}
+            </p>
+            <p class="mt-2 text-sm font-bold text-[var(--color-banner)]">
+              {{ store.canPlaceTerrain ? `Player ${store.game.setupSeat}: your turn to place terrain.` : `Waiting for Player ${store.game.setupSeat}.` }}
+            </p>
+            <button
+              type="button"
+              class="comic-btn secondary mt-3 !py-1 !px-3 text-sm"
+              :disabled="!store.canPlaceTerrain"
+              @click="store.finishTerrain()"
+            >Done placing terrain</button>
+          </div>
           <div v-if="store.game.status === 'setup' && store.setupStep === 'buildings'" class="ink-panel p-4">
             <h3 class="comic-title text-lg">Building setup</h3>
             <p class="mt-1 text-sm text-white/70">
@@ -462,7 +486,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           </div>
           <UnitInspector v-if="store.selectedUnit" :unit="store.selectedUnit" />
           <div v-else class="ink-panel p-4 text-sm text-white/70">
-            {{ store.setupStep === 'buildings' ? 'Place buildings, choose a scenario, then lock the buildings.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
+            {{ store.setupStep === 'buildings' ? 'Place buildings, choose a scenario, then lock the buildings.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
           </div>
           <div v-if="store.selectedUnit && store.game.status === 'playing'" class="flex flex-wrap gap-2 px-1">
             <button type="button" class="comic-btn !py-1 !px-3 text-sm" @click="store.endActivation()">End Activation</button>

@@ -113,6 +113,10 @@ describe('online match through the emulators', () => {
     await expectError(dispatch(guest, { type: 'confirmSetup' }), 'failed-precondition', /host/)
     const res = await dispatch(host, { type: 'confirmSetup' })
     expect(res.seat).toBe('A')
+    expect((await publicState(guest)).setupStep).toBe('terrain')
+    await expectError(dispatch(guest, { type: 'finishTerrain' }), 'failed-precondition', /turn to place terrain/)
+    await dispatch(host, { type: 'finishTerrain' })
+    await dispatch(guest, { type: 'finishTerrain' })
     expect((await publicState(guest)).setupStep).toBe('objectives')
     // Control Point: B, A, B place objective tokens in buildings.
     await expectError(dispatch(host, { type: 'placeObjective', x: 8, y: 8 }), 'failed-precondition', /places the next/)

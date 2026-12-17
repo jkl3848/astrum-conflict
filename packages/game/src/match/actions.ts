@@ -18,6 +18,10 @@ export type MatchAction =
   | { type: 'moveBuilding'; buildingId: string; x: number; y: number }
   | { type: 'rotateBuildingEntrance'; buildingId: string }
   | { type: 'confirmSetup' }
+  /** Place a terrain block on your turn during the terrain step. */
+  | { type: 'placeTerrain'; x: number; y: number }
+  /** Stop placing terrain (the other player may keep placing theirs). */
+  | { type: 'finishTerrain' }
   /** Player B chooses the scenario during setup (rules 02-game-setup). */
   | { type: 'setScenario'; scenarioId: string }
   /**

@@ -78,6 +78,8 @@ function playingStore(): FakeStore {
   store.dispatch(GUEST, { type: 'assignTeam', seat: 'B', list: withEpics(lists.B) })
   store.dispatch(HOST, { type: 'startMatch' })
   store.dispatch(HOST, { type: 'confirmSetup' })
+  store.dispatch(HOST, { type: 'finishTerrain' })
+  store.dispatch(GUEST, { type: 'finishTerrain' })
   // Control Point: B, A, B place objective tokens in buildings.
   store.dispatch(GUEST, { type: 'placeObjective', x: 8, y: 8 })
   store.dispatch(HOST, { type: 'placeObjective', x: 13, y: 8 })
@@ -135,7 +137,7 @@ describe('runDispatch', () => {
   it('plays a lobby through setup into the match', () => {
     const store = playingStore()
     expect(store.game.status).toBe('playing')
-    expect(store.game.version).toBe(9) // 6 lobby/setup writes + 3 objective placements
+    expect(store.game.version).toBe(11) // 6 lobby/setup writes + 2 terrain passes + 3 objective placements
     expect((store.game.epics as Record<string, unknown>).A).toMatchObject({ deckCount: 5, handCount: 0 })
     expect((store.privates[HOST] as { deck: string[] }).deck).toHaveLength(5)
   })

@@ -81,8 +81,15 @@ function placeControlPoints(s: MatchState, ctx?: MatchContext): MatchState {
   return ok(s, { type: 'placeObjective', x: 8, y: 13 }, ctx)
 }
 
+/** Lock buildings and skip the terrain step (both players place none). */
+function lockedNoTerrain(s: MatchState = inSetup()): MatchState {
+  s = ok(s, { type: 'confirmSetup' })
+  s = ok(s, { type: 'finishTerrain' })
+  return ok(s, { type: 'finishTerrain' })
+}
+
 function playing(ctx?: MatchContext): MatchState {
-  return placeControlPoints(ok(inSetup(), { type: 'confirmSetup' }), ctx)
+  return placeControlPoints(lockedNoTerrain(), ctx)
 }
 
 const EAGLE = 'A-eagle-0'
@@ -180,8 +187,15 @@ describe('lobby', () => {
 
 describe('setup', () => {
   it('moves a building when placement is legal', () => {
-    const s = ok(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 8, y: 9 })
-    expect(s.buildings.find((b) => b.id === 'b1')).toMatchObject({ x: 8, y: 9 })
+    const s = ok(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 7, y: 8 })
+    expect(s.buildings.find((b) => b.id === 'b1')).toMatchObject({ x: 7, y: 8 })
+  })
+
+  it('keeps buildings out of the 2 squares in front of another building entrance', () => {
+    // b1's doorway faces south; one row lower puts b3 (y 13) within 2 squares of it.
+    const res = apply(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 8, y: 9 })
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/entrance/)
   })
 
   it('rejects illegal placements and explains why in the log', () => {
@@ -505,7 +519,7 @@ describe('purity', () => {
     const run = () => {
       const ctx = makeCtx({ rng: mulberry32(99) })
       let s = ok(lobby(), { type: 'quickStart' }, ctx)
-      s = placeControlPoints(ok(s, { type: 'confirmSetup' }, ctx), ctx)
+      s = placeControlPoints(lockedNoTerrain(s), ctx)
       s = placeAt(s, [WOLFFE, 2, 2])
       return ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'soaring-strike', targetUnitId: WOLFFE }, ctx)
     }
@@ -957,7 +971,7 @@ describe('scenarios', () => {
   })
 
   it('Control Point: B, A, B place tokens at building centers; one per building', () => {
-    let s = ok(inSetup(), { type: 'confirmSetup' })
+    let s = lockedNoTerrain()
     expect(s).toMatchObject({ status: 'setup', setupStep: 'objectives', setupSeat: 'B' })
     expect(apply(s, { type: 'moveBuilding', buildingId: 'b1', x: 9, y: 8 }).ok).toBe(false)
     expect(apply(s, { type: 'placeObjective', x: 8, y: 8 }, makeCtx({ actor: 'A' })).ok).toBe(false)
@@ -974,7 +988,7 @@ describe('scenarios', () => {
   })
 
   it('Bomb Threat: the Villain player places one token in each building, then Villains start', () => {
-    let s = ok(setupWith('bomb-threat'), { type: 'confirmSetup' })
+    let s = lockedNoTerrain(setupWith('bomb-threat'))
     expect(s.setupSeat).toBe('B') // Sample villains are seat B
     for (const [x, y] of [[8, 8], [13, 8], [8, 13], [14, 14]]) s = ok(s, { type: 'placeObjective', x, y })
     expect(s.status).toBe('playing')
@@ -984,7 +998,7 @@ describe('scenarios', () => {
   })
 
   function bombThreatPlaying(): MatchState {
-    let s = ok(setupWith('bomb-threat'), { type: 'confirmSetup' })
+    let s = lockedNoTerrain(setupWith('bomb-threat'))
     for (const [x, y] of [[8, 8], [13, 8], [8, 13], [14, 14]]) s = ok(s, { type: 'placeObjective', x, y })
     return s
   }
@@ -1027,7 +1041,7 @@ describe('scenarios', () => {
   })
 
   it('Special Target: each player marks one of their units; downing it scores 300 for the other', () => {
-    let s = ok(setupWith('special-target'), { type: 'confirmSetup' })
+    let s = lockedNoTerrain(setupWith('special-target'))
     expect(s.setupSeat).toBe('A')
     expect(apply(s, { type: 'placeObjective', unitId: 'B-wolffe-0' }).ok).toBe(false)
     s = ok(s, { type: 'placeObjective', unitId: EAGLE })
@@ -1039,5 +1053,90 @@ describe('scenarios', () => {
     expect(res.state.objectives).toHaveLength(1)
     expect(res.state.objectiveTokens.A).toBe(1)
     expect(res.state.scores.A).toBe(130 + 300)
+  })
+})
+
+describe('terrain', () => {
+  it('players alternate placing terrain, A first, and may finish early', () => {
+    let s = ok(inSetup(), { type: 'confirmSetup' })
+    expect(s).toMatchObject({ setupStep: 'terrain', setupSeat: 'A' })
+    expect(apply(online(s), { type: 'placeTerrain', x: 5, y: 12 }, makeCtx({ actor: 'B' })).ok).toBe(false)
+    s = ok(s, { type: 'placeTerrain', x: 5, y: 12 })
+    expect(s.setupSeat).toBe('B')
+    s = ok(s, { type: 'finishTerrain' }) // B done
+    expect(s.setupSeat).toBe('A')
+    s = ok(s, { type: 'placeTerrain', x: 5, y: 13 }) // adjacent terrain is fine
+    expect(s.setupSeat).toBe('A')
+    s = ok(s, { type: 'finishTerrain' })
+    expect(s.setupStep).toBe('objectives')
+    expect(s.terrain).toEqual([
+      { id: 't-1', x: 5, y: 12, height: 1, owner: 'A' },
+      { id: 't-2', x: 5, y: 13, height: 1, owner: 'A' },
+    ])
+  })
+
+  const online = (st: MatchState): MatchState => ({ ...st, playMode: 'online' })
+
+  it('rejects terrain near edges, starting zones, inside buildings and in front of entrances', () => {
+    const s = ok(inSetup(), { type: 'confirmSetup' })
+    for (const [x, y, why] of [
+      [1, 12, /edge/],
+      [4, 4, /starting zone/],
+      [9, 9, /inside a building/],
+      [9, 11, /entrance/], // b1's doorway faces south
+    ] as const) {
+      const res = apply(s, { type: 'placeTerrain', x, y })
+      expect(res.ok).toBe(false)
+      expect(res.error).toMatch(why)
+    }
+    const once = ok(s, { type: 'placeTerrain', x: 5, y: 12 })
+    expect(apply(ok(once, { type: 'placeTerrain', x: 18, y: 5 }), { type: 'placeTerrain', x: 5, y: 12 }).ok).toBe(false)
+  })
+
+  it('each player places at most TERRAIN_PER_PLAYER pieces, then the step ends', () => {
+    let s = ok(inSetup(), { type: 'confirmSetup' })
+    for (let i = 0; i < 6; i++) {
+      s = ok(s, { type: 'placeTerrain', x: 5, y: 6 + i })
+      s = ok(s, { type: 'placeTerrain', x: 18, y: 6 + i })
+    }
+    expect(s.setupStep).toBe('objectives')
+    expect(s.terrain).toHaveLength(12)
+  })
+
+  function withTerrain(...cells: [number, number][]): MatchState {
+    const s = playing()
+    return { ...s, terrain: cells.map(([x, y], i) => ({ id: `t-${i}`, x, y, height: 1, owner: 'A' as const })) }
+  }
+
+  it('terrain blocks movement and Line of Sight; Flight units fly over and can land on top', () => {
+    // Wall of terrain across column 3 from y 0..6.
+    const cells: [number, number][] = Array.from({ length: 7 }, (_, y) => [3, y])
+    let s = withTerrain(...cells)
+    s = placeAt(s, [WOLFFE, 5, 0], [JACK, 0, 4])
+    // Mountain Jack (no Flight) cannot cross; Eagle (Flight) can, and can stop on top.
+    expect(reachableFor(s, EAGLE).has('3,0')).toBe(true)
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 3, y: 1 })
+    expect(unit(s, EAGLE).pos).toEqual({ x: 3, y: 1, elev: 1 })
+    // Melee from the top of terrain cannot reach a unit on the ground.
+    const melee = apply(placeAt(s, [WOLFFE, 4, 1]), { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE })
+    expect(melee.ok).toBe(false)
+    expect(melee.error).toMatch(/elevation/)
+  })
+
+  it('a unit without Flight cannot move through terrain', () => {
+    let s = withTerrain(...Array.from({ length: 7 }, (_, y): [number, number] => [3, y]))
+    s = ok(s, { type: 'endActivation', unitId: EAGLE }) // B's turn
+    s = ok(s, { type: 'endActivation', unitId: WOLFFE }) // A's turn again
+    s = placeAt(s, [JACK, 2, 1])
+    const reach = reachableFor(s, JACK)
+    expect(reach.has('3,1')).toBe(false)
+    expect(reach.has('4,1')).toBe(false)
+  })
+
+  it('terrain between attacker and target blocks Line of Sight', () => {
+    const s = placeAt(withTerrain([1, 3]), [WOLFFE, 1, 5], [EAGLE, 1, 1])
+    const res = apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'soaring-strike', targetUnitId: WOLFFE })
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/line of sight/i)
   })
 })

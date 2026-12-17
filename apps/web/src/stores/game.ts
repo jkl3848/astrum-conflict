@@ -10,7 +10,12 @@ import {
   canSeeEpicHand as canSeeEpicHandSel,
   canStart as canStartSel,
   claimableObjectives,
+  dropSquareOk,
+  objectivePlacement,
+  terrainPlacementError,
+  MAP_SIZE,
   SPECIAL_TARGET,
+  TERRAIN_PER_PLAYER,
   createMatchState,
   findUnit,
   firstReadyUnit,
@@ -113,8 +118,38 @@ export const useGameStore = defineStore('game', () => {
   )
   /** Rules 02-game-setup: Player B chooses the scenario (anyone in local hotseat). */
   const canChooseScenario = computed(
-    () => setupStep.value === 'buildings' && (game.value?.playMode === 'local' || mySeat.value === 'B'),
+    () =>
+      (setupStep.value === 'buildings' || setupStep.value === 'terrain') &&
+      (game.value?.playMode === 'local' || mySeat.value === 'B'),
   )
+  /** Whether this device places the next terrain block. */
+  const canPlaceTerrain = computed(() => {
+    const g = game.value
+    if (setupStep.value !== 'terrain' || !g?.setupSeat) return false
+    return g.playMode === 'local' || mySeat.value === g.setupSeat
+  })
+  const terrainCount = (seat: SeatId) => (game.value?.terrain ?? []).filter((t) => t.owner === seat).length
+  /**
+   * Squares this device may click right now during a placement step (terrain, objective
+   * tokens, a dropped token), highlighted on the board.
+   */
+  const placementCells = computed(() => {
+    const g = game.value
+    const keys = new Set<string>()
+    if (!g) return keys
+    const each = (fn: (x: number, y: number) => boolean) => {
+      for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++) if (fn(x, y)) keys.add(`${x},${y}`)
+    }
+    if (canPlaceTerrain.value) {
+      each((x, y) => !terrainPlacementError(x, y, g.buildings, g.terrain ?? []))
+    } else if (canPlaceObjective.value && g.scenarioId !== SPECIAL_TARGET && g.setupSeat) {
+      each((x, y) => !('error' in objectivePlacement(g, g.setupSeat!, { x, y })))
+    } else if (myPendingDrop.value) {
+      const from = myPendingDrop.value.from
+      each((x, y) => dropSquareOk(from, x, y))
+    }
+    return keys
+  })
   /** Whether this device places the next setup objective token. */
   const canPlaceObjective = computed(() => {
     const g = game.value
@@ -434,6 +469,14 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'setScenario', scenarioId })
   }
 
+  function placeTerrainAt(x: number, y: number) {
+    dispatch({ type: 'placeTerrain', x, y })
+  }
+
+  function finishTerrain() {
+    dispatch({ type: 'finishTerrain' })
+  }
+
   function placeObjectiveAt(x: number, y: number) {
     dispatch({ type: 'placeObjective', x, y })
   }
@@ -616,6 +659,12 @@ export const useGameStore = defineStore('game', () => {
     setupStep,
     canChooseScenario,
     canPlaceObjective,
+    canPlaceTerrain,
+    terrainCount,
+    terrainPerPlayer: TERRAIN_PER_PLAYER,
+    placementCells,
+    placeTerrainAt,
+    finishTerrain,
     myPendingDrop,
     claimable,
     setScenario,

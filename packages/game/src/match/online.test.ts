@@ -44,6 +44,8 @@ function playingWithHands(): MatchState {
   s = ok(s, { type: 'assignTeam', seat: 'B', list: lists.B })
   s = ok(s, { type: 'startMatch' })
   s = ok(s, { type: 'confirmSetup' })
+  s = ok(s, { type: 'finishTerrain' })
+  s = ok(s, { type: 'finishTerrain' })
   // Control Point: B, A, B place objective tokens in buildings.
   for (const [x, y] of [[8, 8], [13, 8], [8, 13]]) s = ok(s, { type: 'placeObjective', x, y })
   s = ok(s, { type: 'drawEpic', seat: 'A' })

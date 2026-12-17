@@ -8,6 +8,7 @@ import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
 import ActionToasts from '../ui/ActionToasts.vue'
 import ObjectiveToken from './ObjectiveToken.vue'
+import TerrainBlock from './TerrainBlock.vue'
 import { getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
@@ -15,6 +16,7 @@ const store = useGameStore()
 const units = computed(() => store.game?.units ?? [])
 const buildings = computed(() => store.game?.buildings ?? [])
 const objectives = computed(() => store.game?.objectives ?? [])
+const terrain = computed(() => store.game?.terrain ?? [])
 const reachable = computed(() => store.reachCells)
 const selectedUnit = computed(() => store.selectedUnit)
 const setup = computed(() => store.game?.status === 'setup')
@@ -22,6 +24,12 @@ const setup = computed(() => store.game?.status === 'setup')
 const hint = computed(() => {
   const g = store.game
   if (!g) return ''
+  if (g.status === 'setup' && store.setupStep === 'terrain') {
+    const who = g.players[g.setupSeat ?? 'A'].name || `Player ${g.setupSeat}`
+    return store.canPlaceTerrain
+      ? `${who}: click a highlighted square to place terrain · or press Done placing terrain`
+      : `Waiting for ${who} to place terrain`
+  }
   if (g.status === 'setup' && store.setupStep === 'objectives') {
     const who = g.players[g.setupSeat ?? 'A'].name || `Player ${g.setupSeat}`
     const where = g.scenarioId === 'special-target' ? 'click one of their units to carry it' : g.scenarioId === 'control-point' ? 'click a building (token goes in its center)' : 'click a square inside a building'
@@ -58,6 +66,10 @@ const hint = computed(() => {
 function onCell(x: number, y: number) {
   const g = store.game
   if (!g) return
+  if (g.status === 'setup' && store.setupStep === 'terrain') {
+    store.placeTerrainAt(x, y)
+    return
+  }
   if (g.status === 'setup' && store.setupStep === 'objectives') {
     if (g.scenarioId !== 'special-target') store.placeObjectiveAt(x, y)
     return
@@ -108,7 +120,7 @@ const camPos: [number, number, number] = [
 <template>
   <div
     class="board-stage relative h-full min-h-[20rem] w-full lg:min-h-[28rem] overflow-hidden rounded-none border-4 border-black bg-[#9aa7b3]"
-    :class="reachable.length || setup ? 'cursor-pointer' : 'cursor-grab'"
+    :class="reachable.length || setup || store.placementCells.size ? 'cursor-pointer' : 'cursor-grab'"
   >
     <TresCanvas clear-color="#9aa7b3" shadows>
       <TresPerspectiveCamera :position="camPos" :look-at="[BOARD_CENTER, 0, BOARD_CENTER]" :fov="40" />
@@ -129,6 +141,7 @@ const camPos: [number, number, number] = [
         :selected="b.id === store.selectedBuildingId"
         @select="onBuilding(b.id)"
       />
+      <TerrainBlock v-for="t in terrain" :key="t.id" :x="t.x" :y="t.y" :height="t.height" />
       <ObjectiveToken
         v-for="o in objectives"
         :key="o.id"
