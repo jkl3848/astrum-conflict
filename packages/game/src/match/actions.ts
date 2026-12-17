@@ -18,6 +18,13 @@ export type MatchAction =
   | { type: 'moveBuilding'; buildingId: string; x: number; y: number }
   | { type: 'rotateBuildingEntrance'; buildingId: string }
   | { type: 'confirmSetup' }
+  /** Player B chooses the scenario during setup (rules 02-game-setup). */
+  | { type: 'setScenario'; scenarioId: string }
+  /**
+   * Place the next scenario objective token: on square (x, y) for Control Point and Bomb
+   * Threat, or on one of your own units (`unitId`) for Special Target.
+   */
+  | { type: 'placeObjective'; x?: number | null; y?: number | null; unitId?: string | null }
   // Play
   | { type: 'moveUnit'; unitId: string; x: number; y: number }
   /**
@@ -29,6 +36,10 @@ export type MatchAction =
   | { type: 'rerollDice'; indices: number[] }
   /** Apply the pending roll's damage/healing to its target. */
   | { type: 'resolveRoll' }
+  /** Objective Action: spend objectiveActionCost to claim a token in Range 1 (Bomb Threat). */
+  | { type: 'objectiveAction'; unitId: string; objectiveId: string }
+  /** Place a token your Downed unit dropped, within Range 1 of where it fell. */
+  | { type: 'dropObjective'; objectiveId: string; x: number; y: number }
   /** Defensive Action: spend defendEnergyCost to gain 1 Shield; ends the activation. */
   | { type: 'defend'; unitId: string }
   /** Generic roll with no energy cost (the "basic roll" button). */
@@ -56,6 +67,11 @@ export type MatchEvent =
   | { type: 'unitDamaged'; unitId: string; sourceUnitId: string | null; damage: number; hp: number; cause: 'attack' | 'bleed' }
   | { type: 'unitHealed'; unitId: string; sourceUnitId: string; amount: number; hp: number }
   | { type: 'unitDefended'; unitId: string }
+  | { type: 'objectivePlaced'; objectiveId: string; seat: SeatId }
+  | { type: 'objectiveClaimed'; objectiveId: string; unitId: string }
+  | { type: 'objectiveDropped'; objectiveId: string; unitId: string }
+  /** Special Target: the token on a Downed unit goes to the other player. */
+  | { type: 'objectiveScored'; objectiveId: string; seat: SeatId; points: number }
   /** `points` is 0 if this unit's value was already scored (it was Downed before). */
   | { type: 'unitDowned'; unitId: string; scoringSeat: SeatId; points: number }
   | {

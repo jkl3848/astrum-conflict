@@ -74,8 +74,15 @@ function inSetup(): MatchState {
   return ok(s, { type: 'startMatch' })
 }
 
+/** Control Point setup: B, A, B place tokens in buildings b1, b2, b3 (their centers). */
+function placeControlPoints(s: MatchState, ctx?: MatchContext): MatchState {
+  s = ok(s, { type: 'placeObjective', x: 8, y: 8 })
+  s = ok(s, { type: 'placeObjective', x: 13, y: 8 })
+  return ok(s, { type: 'placeObjective', x: 8, y: 13 }, ctx)
+}
+
 function playing(ctx?: MatchContext): MatchState {
-  return ok(inSetup(), { type: 'confirmSetup' }, ctx)
+  return placeControlPoints(ok(inSetup(), { type: 'confirmSetup' }), ctx)
 }
 
 const EAGLE = 'A-eagle-0'
@@ -498,7 +505,7 @@ describe('purity', () => {
     const run = () => {
       const ctx = makeCtx({ rng: mulberry32(99) })
       let s = ok(lobby(), { type: 'quickStart' }, ctx)
-      s = ok(s, { type: 'confirmSetup' }, ctx)
+      s = placeControlPoints(ok(s, { type: 'confirmSetup' }, ctx), ctx)
       s = placeAt(s, [WOLFFE, 2, 2])
       return ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'soaring-strike', targetUnitId: WOLFFE }, ctx)
     }
@@ -934,5 +941,103 @@ describe('movement bonuses', () => {
     const s = patchUnit(playing(), EAGLE, { statuses: { slow: 1 } })
     const cells = reachCellsFor(s, EAGLE)
     expect(cells.find((c) => c.x === 0 && c.y === 1)).toMatchObject({ energyCost: 1, free: false })
+  })
+})
+
+describe('scenarios', () => {
+  const online = (st: MatchState): MatchState => ({ ...st, playMode: 'online' })
+  const setupWith = (scenarioId: string) => ok(inSetup(), { type: 'setScenario', scenarioId })
+
+  it('Player B chooses the scenario during setup', () => {
+    const s = online(inSetup())
+    expect(apply(s, { type: 'setScenario', scenarioId: 'bomb-threat' }, makeCtx({ actor: 'A' })).ok).toBe(false)
+    const res = apply(s, { type: 'setScenario', scenarioId: 'bomb-threat' }, makeCtx({ actor: 'B' }))
+    expect(res.ok && res.state.scenarioId).toBe('bomb-threat')
+    expect(apply(s, { type: 'setScenario', scenarioId: 'nope' }).ok).toBe(false)
+  })
+
+  it('Control Point: B, A, B place tokens at building centers; one per building', () => {
+    let s = ok(inSetup(), { type: 'confirmSetup' })
+    expect(s).toMatchObject({ status: 'setup', setupStep: 'objectives', setupSeat: 'B' })
+    expect(apply(s, { type: 'moveBuilding', buildingId: 'b1', x: 9, y: 8 }).ok).toBe(false)
+    expect(apply(s, { type: 'placeObjective', x: 8, y: 8 }, makeCtx({ actor: 'A' })).ok).toBe(false)
+    expect(apply(s, { type: 'placeObjective', x: 0, y: 0 }).ok).toBe(false)
+    s = ok(s, { type: 'placeObjective', x: 8, y: 8 })
+    expect(s.objectives[0]).toMatchObject({ buildingId: 'b1', x: 9, y: 9 })
+    expect(s.setupSeat).toBe('A')
+    expect(apply(s, { type: 'placeObjective', x: 10, y: 10 }).ok).toBe(false)
+    s = ok(s, { type: 'placeObjective', x: 15, y: 15 })
+    s = ok(s, { type: 'placeObjective', x: 13, y: 8 })
+    expect(s.status).toBe('playing')
+    expect(s.setupStep).toBeUndefined()
+    expect(s.objectives.map((o) => o.buildingId)).toEqual(['b1', 'b4', 'b2'])
+  })
+
+  it('Bomb Threat: the Villain player places one token in each building, then Villains start', () => {
+    let s = ok(setupWith('bomb-threat'), { type: 'confirmSetup' })
+    expect(s.setupSeat).toBe('B') // Sample villains are seat B
+    for (const [x, y] of [[8, 8], [13, 8], [8, 13], [14, 14]]) s = ok(s, { type: 'placeObjective', x, y })
+    expect(s.status).toBe('playing')
+    expect(s.objectives).toHaveLength(4)
+    expect(s.objectives[3]).toMatchObject({ x: 14, y: 14 })
+    expect(s.activeSeat).toBe('B')
+  })
+
+  function bombThreatPlaying(): MatchState {
+    let s = ok(setupWith('bomb-threat'), { type: 'confirmSetup' })
+    for (const [x, y] of [[8, 8], [13, 8], [8, 13], [14, 14]]) s = ok(s, { type: 'placeObjective', x, y })
+    return s
+  }
+
+  it('Objective Action: 2 Energy to claim a token in Range 1; it follows the carrier', () => {
+    let s = placeAt(bombThreatPlaying(), ['B-wolffe-0', 9, 9])
+    expect(apply(s, { type: 'objectiveAction', unitId: 'B-wolffe-0', objectiveId: 'obj-2' }).ok).toBe(false) // out of range
+    s = ok(s, { type: 'objectiveAction', unitId: 'B-wolffe-0', objectiveId: 'obj-1' })
+    expect(unit(s, 'B-wolffe-0').energy).toBe(unit(bombThreatPlaying(), 'B-wolffe-0').energy - 2)
+    expect(s.objectives[0]).toMatchObject({ carrierUnitId: 'B-wolffe-0' })
+    s = ok(s, { type: 'moveUnit', unitId: 'B-wolffe-0', x: 9, y: 10 })
+    expect(s.objectives[0]).toMatchObject({ x: 9, y: 10 })
+  })
+
+  it('a Downed carrier drops its token; its player may place it within Range 1', () => {
+    let s = placeAt(bombThreatPlaying(), ['B-wolffe-0', 9, 9])
+    s = ok(s, { type: 'objectiveAction', unitId: 'B-wolffe-0', objectiveId: 'obj-1' })
+    const res = apply(s, { type: 'adjustStat', unitId: 'B-wolffe-0', stat: 'hp', delta: -20 })
+    expect(res.events).toContainEqual({ type: 'objectiveDropped', objectiveId: 'obj-1', unitId: 'B-wolffe-0' })
+    s = res.state
+    expect(s.objectives[0]).toMatchObject({ carrierUnitId: null, x: 9, y: 9 })
+    expect(s.pendingDrops).toEqual([{ objectiveId: 'obj-1', seat: 'B', from: { x: 9, y: 9 } }])
+    expect(apply(s, { type: 'dropObjective', objectiveId: 'obj-1', x: 9, y: 12 }).ok).toBe(false)
+    expect(apply(online(s), { type: 'dropObjective', objectiveId: 'obj-1', x: 9, y: 11 }, makeCtx({ actor: 'A' })).ok).toBe(false)
+    s = ok(s, { type: 'dropObjective', objectiveId: 'obj-1', x: 9, y: 11 })
+    expect(s.objectives[0]).toMatchObject({ x: 9, y: 11 })
+    expect(s.pendingDrops).toEqual([])
+  })
+
+  it('Bomb Threat scores at the end: inside a building for Villains, outside for Heroes', () => {
+    let s = placeAt(bombThreatPlaying(), ['B-wolffe-0', 9, 9])
+    s = ok(s, { type: 'objectiveAction', unitId: 'B-wolffe-0', objectiveId: 'obj-1' })
+    s = ok(s, { type: 'moveUnit', unitId: 'B-wolffe-0', x: 9, y: 11 }) // out the south doorway
+    s = { ...s, round: gameConstants.maxRounds }
+    const { state } = finishRound(s)
+    expect(state.status).toBe('finished')
+    expect(state.objectiveTokens).toEqual({ A: 1, B: 3 })
+    expect(state.scores).toEqual({ A: 100, B: 300 })
+    expect(state.winner).toBe('B')
+  })
+
+  it('Special Target: each player marks one of their units; downing it scores 300 for the other', () => {
+    let s = ok(setupWith('special-target'), { type: 'confirmSetup' })
+    expect(s.setupSeat).toBe('A')
+    expect(apply(s, { type: 'placeObjective', unitId: 'B-wolffe-0' }).ok).toBe(false)
+    s = ok(s, { type: 'placeObjective', unitId: EAGLE })
+    s = ok(s, { type: 'placeObjective', unitId: 'B-wolffe-0' })
+    expect(s.status).toBe('playing')
+    expect(s.objectives.map((o) => o.carrierUnitId)).toEqual([EAGLE, 'B-wolffe-0'])
+    const res = apply(s, { type: 'adjustStat', unitId: 'B-wolffe-0', stat: 'hp', delta: -20 })
+    expect(res.events).toContainEqual({ type: 'objectiveScored', objectiveId: 'obj-2', seat: 'A', points: 300 })
+    expect(res.state.objectives).toHaveLength(1)
+    expect(res.state.objectiveTokens.A).toBe(1)
+    expect(res.state.scores.A).toBe(130 + 300)
   })
 })

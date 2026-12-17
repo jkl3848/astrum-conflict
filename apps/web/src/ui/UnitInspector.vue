@@ -139,6 +139,18 @@ function useAbility(ab: Ability) {
         Defend · spend {{ gameConstants.defendEnergyCost }} EN · +1 Shield, ends turn
       </button>
 
+      <button
+        v-for="o in (myTurn ? store.claimable : [])"
+        :key="o.id"
+        type="button"
+        class="w-full border-2 border-black bg-[rgba(232,184,74,0.92)] px-2 py-1 text-left text-xs font-bold uppercase text-black"
+        :disabled="unit.energy < gameConstants.objectiveActionCost"
+        title="Objective Action: claim an objective token within Range 1. It moves with this unit and drops if it is Downed."
+        @click="store.objectiveAction(o.id)"
+      >
+        Claim objective at {{ o.x }},{{ o.y }} · spend {{ gameConstants.objectiveActionCost }} EN
+      </button>
+
       <div v-if="upgrades.length">
         <h3 class="comic-title text-sm text-[var(--color-teal)]">Upgrades</h3>
         <article v-for="up in upgrades" :key="up.id" class="mt-2 rounded border-2 border-black/50 bg-black/25 p-2">

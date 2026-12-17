@@ -113,6 +113,12 @@ describe('online match through the emulators', () => {
     await expectError(dispatch(guest, { type: 'confirmSetup' }), 'failed-precondition', /host/)
     const res = await dispatch(host, { type: 'confirmSetup' })
     expect(res.seat).toBe('A')
+    expect((await publicState(guest)).setupStep).toBe('objectives')
+    // Control Point: B, A, B place objective tokens in buildings.
+    await expectError(dispatch(host, { type: 'placeObjective', x: 8, y: 8 }), 'failed-precondition', /places the next/)
+    await dispatch(guest, { type: 'placeObjective', x: 8, y: 8 })
+    await dispatch(host, { type: 'placeObjective', x: 13, y: 8 })
+    await dispatch(guest, { type: 'placeObjective', x: 8, y: 13 })
     const pub = await publicState(guest)
     expect(pub.status).toBe('playing')
     expect(pub.epics.A).toMatchObject({ deckCount: 5, handCount: 0 })

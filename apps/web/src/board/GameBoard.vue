@@ -22,6 +22,14 @@ const setup = computed(() => store.game?.status === 'setup')
 const hint = computed(() => {
   const g = store.game
   if (!g) return ''
+  if (g.status === 'setup' && store.setupStep === 'objectives') {
+    const who = g.players[g.setupSeat ?? 'A'].name || `Player ${g.setupSeat}`
+    const where = g.scenarioId === 'special-target' ? 'click one of their units to carry it' : g.scenarioId === 'control-point' ? 'click a building (token goes in its center)' : 'click a square inside a building'
+    return store.canPlaceObjective ? `${who}: place an objective token · ${where}` : `Waiting for ${who} to place an objective token`
+  }
+  if (g.status === 'playing' && store.myPendingDrop) {
+    return 'Your Downed unit dropped an objective token · click a square within Range 1 to place it'
+  }
   if (g.status === 'setup') {
     return store.selectedBuildingId
       ? 'Click empty board to place it · click another building to switch · click it again to deselect'
@@ -50,6 +58,14 @@ const hint = computed(() => {
 function onCell(x: number, y: number) {
   const g = store.game
   if (!g) return
+  if (g.status === 'setup' && store.setupStep === 'objectives') {
+    if (g.scenarioId !== 'special-target') store.placeObjectiveAt(x, y)
+    return
+  }
+  if (g.status === 'playing' && store.myPendingDrop) {
+    store.dropObjectiveAt(x, y)
+    return
+  }
   if (g.status === 'setup') {
     const hit = g.buildings.find((item) => x >= item.x && x < item.x + item.w && y >= item.y && y < item.y + item.h)
     if (hit) {
@@ -67,7 +83,15 @@ function onCell(x: number, y: number) {
 }
 
 function onBuilding(id: string) {
-  if (store.game?.status === 'setup') store.selectBuilding(id)
+  const g = store.game
+  if (g?.status !== 'setup') return
+  if (store.setupStep === 'objectives') {
+    // Clicking a wall: Control Point tokens go to the center anyway.
+    const b = g.buildings.find((x) => x.id === id)
+    if (b && g.scenarioId === 'control-point') store.placeObjectiveAt(b.x + Math.floor(b.w / 2), b.y + Math.floor(b.h / 2))
+    return
+  }
+  store.selectBuilding(id)
 }
 
 // Initial pose only; BoardControls refits the board to the canvas once it has a size.
@@ -105,7 +129,14 @@ const camPos: [number, number, number] = [
         :selected="b.id === store.selectedBuildingId"
         @select="onBuilding(b.id)"
       />
-      <ObjectiveToken v-for="o in objectives" :key="o.id" :x="o.x" :y="o.y" />
+      <ObjectiveToken
+        v-for="o in objectives"
+        :key="o.id"
+        :x="o.x"
+        :y="o.y"
+        :carried="Boolean(o.carrierUnitId)"
+        :pending="store.game?.pendingDrops?.some((d) => d.objectiveId === o.id) ?? false"
+      />
       <UnitStandee
         v-for="u in units"
         :key="u.id"

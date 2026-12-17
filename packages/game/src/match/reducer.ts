@@ -1,10 +1,9 @@
-import { allScenarios, allStatuses, gameConstants, getCharacter, getEpic } from '../content/bundle.js'
+import { allStatuses, gameConstants, getCharacter, getEpic } from '../content/bundle.js'
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
 import { applyBleedDamage, refreshPhase } from '../engine/recovery.js'
 import type { Ability, Faction, StatusId, TeamList, UnitState } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
-  buildingCenter,
   cellKey,
   clampCell,
   defaultBuildings,
@@ -25,7 +24,26 @@ import {
   targetingError,
 } from './selectors.js'
 import { epicDeckForList, placeList, sampleLists, unitEliminationPoints } from './setup.js'
-import { clonePlain, type DiceRollView, type MatchEndReason, type MatchState, type MatchWinner } from './state.js'
+import {
+  BOMB_THREAT,
+  SPECIAL_TARGET,
+  bombThreatTally,
+  claimableObjectives,
+  currentScenario,
+  dropSquareOk,
+  objectivePlacement,
+  objectivePlacer,
+  objectivesToPlace,
+  scenarioById,
+} from './scenarios.js'
+import {
+  clonePlain,
+  type DiceRollView,
+  type MatchEndReason,
+  type MatchState,
+  type MatchWinner,
+  type SetupStep,
+} from './state.js'
 
 export { unitAbilities } from './rules.js'
 
@@ -82,7 +100,13 @@ const LOBBY_ACTIONS: readonly MatchActionType[] = [
   'startMatch',
   'quickStart',
 ]
-const SETUP_ACTIONS: readonly MatchActionType[] = ['moveBuilding', 'rotateBuildingEntrance', 'confirmSetup']
+const SETUP_ACTIONS: readonly MatchActionType[] = [
+  'moveBuilding',
+  'rotateBuildingEntrance',
+  'confirmSetup',
+  'setScenario',
+  'placeObjective',
+]
 /** Actions only the active seat may take. */
 const TURN_ACTIONS: readonly MatchActionType[] = [
   'moveUnit',
@@ -91,11 +115,12 @@ const TURN_ACTIONS: readonly MatchActionType[] = [
   'rerollDice',
   'resolveRoll',
   'defend',
+  'objectiveAction',
   'endActivation',
   'playEpic',
 ]
 /** Manual trackers: allowed for either seat while playing. */
-const TRACKER_ACTIONS: readonly MatchActionType[] = ['drawEpic', 'adjustStat', 'toggleStatus', 'adjustStatus']
+const TRACKER_ACTIONS: readonly MatchActionType[] = ['drawEpic', 'adjustStat', 'toggleStatus', 'adjustStatus', 'dropObjective']
 
 /**
  * Who may take `action` in the match's current status. `actor` is the seat of the player
@@ -113,6 +138,15 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if (actor === null) return null
   if (TURN_ACTIONS.includes(t) && actor !== state.activeSeat) return `It is Player ${state.activeSeat}'s turn.`
   if (t === 'drawEpic' && actor !== action.seat) return 'You can only draw for your own seat.'
+  // Rules 02-game-setup: Player B selects the Scenario.
+  if (t === 'setScenario' && actor !== 'B') return 'Player B chooses the scenario.'
+  if (t === 'placeObjective' && state.setupSeat && actor !== state.setupSeat) {
+    return `Player ${state.setupSeat} places the next objective token.`
+  }
+  if (action.type === 'dropObjective') {
+    const drop = state.pendingDrops?.find((d) => d.objectiveId === action.objectiveId)
+    if (drop && drop.seat !== actor) return 'Only the player whose unit dropped it places that token.'
+  }
   if (state.playMode === 'online') {
     switch (action.type) {
       case 'joinSeat':
@@ -167,6 +201,14 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return rotateBuildingEntrance(tx, action.buildingId)
     case 'confirmSetup':
       return confirmSetup(tx)
+    case 'setScenario':
+      return setScenario(tx, action.scenarioId)
+    case 'placeObjective':
+      return placeObjective(tx, action)
+    case 'objectiveAction':
+      return objectiveAction(tx, action.unitId, action.objectiveId)
+    case 'dropObjective':
+      return dropObjective(tx, action.objectiveId, action.x, action.y)
     case 'moveUnit':
       return moveUnit(tx, action.unitId, action.x, action.y)
     case 'useAbility':
@@ -293,6 +335,9 @@ function startMatch(tx: Tx): HandlerResult {
   s.units = [...placeList('A', a), ...placeList('B', b)]
   s.buildings = defaultBuildings()
   s.status = 'setup'
+  s.setupStep = 'buildings'
+  s.setupSeat = null
+  s.objectives = []
   s.players.A.ready = true
   s.players.B.ready = true
   ensureLocalSeatB(s)
@@ -315,7 +360,7 @@ function quickStart(tx: Tx): HandlerResult {
 
 function moveBuilding(tx: Tx, buildingId: string, x: number, y: number): HandlerResult {
   const s = tx.s
-  if (s.status !== 'setup') return 'Buildings can only be moved during setup.'
+  if (s.status !== 'setup' || setupStep(s) !== 'buildings') return 'Buildings can only be moved during setup.'
   const current = s.buildings.find((b) => b.id === buildingId)
   if (!current) return 'Unknown building.'
   const next = { ...current, x: Math.round(x), y: Math.round(y) }
@@ -331,7 +376,7 @@ function moveBuilding(tx: Tx, buildingId: string, x: number, y: number): Handler
 
 function rotateBuildingEntrance(tx: Tx, buildingId: string): HandlerResult {
   const s = tx.s
-  if (s.status !== 'setup') return 'Buildings can only be changed during setup.'
+  if (s.status !== 'setup' || setupStep(s) !== 'buildings') return 'Buildings can only be changed during setup.'
   const current = s.buildings.find((b) => b.id === buildingId)
   if (!current) return 'Unknown building.'
   const order = ['N', 'E', 'S', 'W'] as const
@@ -340,28 +385,82 @@ function rotateBuildingEntrance(tx: Tx, buildingId: string): HandlerResult {
   log(tx, `Entrance now faces ${current.entrance}`)
 }
 
+function setupStep(s: MatchState): SetupStep {
+  return s.setupStep ?? 'buildings'
+}
+
+function setScenario(tx: Tx, scenarioId: string): HandlerResult {
+  const s = tx.s
+  if (setupStep(s) !== 'buildings') return 'The scenario is chosen before objective tokens are placed.'
+  const scenario = scenarioById(scenarioId)
+  if (!scenario) return `Unknown scenario ${scenarioId}.`
+  s.scenarioId = scenario.id
+  log(tx, `${playerLabel(s, 'B')} chose the ${scenario.name} scenario.`)
+}
+
+/**
+ * Lock the buildings. Scenarios with objective tokens then go to the 'objectives' step
+ * (rules 18-scenarios setup); otherwise play begins.
+ */
 function confirmSetup(tx: Tx): HandlerResult {
   const s = tx.s
   if (s.status !== 'setup') return 'Not in setup.'
   if (!s.lists.A || !s.lists.B) return 'Both seats need a team.'
+  if (setupStep(s) !== 'buildings') return 'Buildings are already locked.'
+  s.objectives = []
+  s.pendingDrops = []
+  if (objectivesToPlace(s) > 0) {
+    s.setupStep = 'objectives'
+    s.setupSeat = objectivePlacer(s, 0)
+    log(tx, `Buildings locked. ${currentScenario(s)!.name}: ${playerLabel(s, s.setupSeat)} places the first objective token.`)
+    tx.events.push({ type: 'setupConfirmed' })
+    return
+  }
+  beginPlay(tx)
+  log(tx, `Buildings locked. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
+  tx.events.push({ type: 'setupConfirmed' })
+}
+
+function placeObjective(
+  tx: Tx,
+  where: { x?: number | null; y?: number | null; unitId?: string | null },
+): HandlerResult {
+  const s = tx.s
+  if (setupStep(s) !== 'objectives' || !s.setupSeat) return 'Lock the buildings before placing objective tokens.'
+  const seat = s.setupSeat
+  const placed = objectivePlacement(s, seat, where)
+  if ('error' in placed) {
+    log(tx, placed.error)
+    return placed.error
+  }
+  const id = `obj-${s.objectives.length + 1}`
+  s.objectives.push({ id, ...placed.token })
+  tx.events.push({ type: 'objectivePlaced', objectiveId: id, seat })
+  const carrier = findUnit(s, placed.token.carrierUnitId)
+  log(tx, `${playerLabel(s, seat)} placed an objective token ${carrier ? `on ${charName(carrier)}` : `at ${placed.token.x},${placed.token.y}`}.`)
+  if (s.objectives.length < objectivesToPlace(s)) {
+    s.setupSeat = objectivePlacer(s, s.objectives.length)
+    return
+  }
+  beginPlay(tx)
+  log(tx, `All objective tokens placed. ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
+}
+
+/** Setup is complete: deal Epic decks and start round 1. */
+function beginPlay(tx: Tx) {
+  const s = tx.s
+  delete s.setupStep
+  s.setupSeat = null
   s.status = 'playing'
   s.round = 1
   s.phase = 'action'
   s.activeSeat = roundStartSeat(s, 1)
-  s.epics.A = { deck: epicDeckForList(s.lists.A, tx.ctx.rng), hand: [], discard: [] }
-  s.epics.B = { deck: epicDeckForList(s.lists.B, tx.ctx.rng), hand: [], discard: [] }
+  s.epics.A = { deck: epicDeckForList(s.lists.A!, tx.ctx.rng), hand: [], discard: [] }
+  s.epics.B = { deck: epicDeckForList(s.lists.B!, tx.ctx.rng), hand: [], discard: [] }
   s.activation = null
-  s.objectives = placeObjectives(s)
   s.objectiveTokens = { A: 0, B: 0 }
   s.winner = null
   s.endReason = null
-  const placed = s.objectives.length ? ` ${s.objectives.length} objective tokens placed.` : ''
-  log(tx, `Buildings locked.${placed} ${playerLabel(s, s.activeSeat)} chooses one unit to activate.`)
-  tx.events.push({ type: 'setupConfirmed' })
-}
-
-function currentScenario(s: MatchState) {
-  return allScenarios.find((sc) => sc.id === s.scenarioId) ?? null
 }
 
 /** The scenario's starting player for round 1 (18-scenarios), defaulting to A. */
@@ -379,19 +478,6 @@ function scenarioStartSeat(s: MatchState): SeatId {
 function roundStartSeat(s: MatchState, round: number): SeatId {
   const first = scenarioStartSeat(s)
   return round % 2 === 1 ? first : otherSeat(first)
-}
-
-/**
- * Control Point setup: 3 objective tokens in the center square of buildings. The rules
- * have players alternate choosing buildings (B first); the engine places them in the
- * first three buildings in board order.
- */
-function placeObjectives(s: MatchState) {
-  if (s.scenarioId !== 'control-point') return []
-  return s.buildings.slice(0, 3).map((b, i) => {
-    const c = buildingCenter(b)
-    return { id: `obj-${i + 1}`, buildingId: b.id, x: c.x, y: c.y }
-  })
 }
 
 function playerLabel(s: MatchState, seat: SeatId): string {
@@ -460,6 +546,12 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   u.freeMoveRemaining = act.freeBudget - freeUsed
   u.energy = energyAvail - energyUsed
   u.pos = { x: sx, y: sy, elev: 0 }
+  for (const o of s.objectives) {
+    if (o.carrierUnitId === u.id) {
+      o.x = sx
+      o.y = sy
+    }
+  }
   const parts: string[] = []
   if (freeUsed) parts.push(`${freeUsed} free`)
   if (energyUsed) parts.push(`${energyUsed} EN`)
@@ -672,6 +764,52 @@ function resolveRoll(tx: Tx): HandlerResult {
   }
 }
 
+/** Objective Action (08-unit-actions): spend Energy to claim a token in Range 1. */
+function objectiveAction(tx: Tx, unitId: string, objectiveId: string): HandlerResult {
+  const s = tx.s
+  const u = findUnit(s, unitId)
+  if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
+  const pendingErr = rejectIfRollPending(tx)
+  if (pendingErr) return pendingErr
+  if (s.scenarioId !== BOMB_THREAT) return 'This scenario has no Objective Actions.'
+  const obj = s.objectives.find((o) => o.id === objectiveId)
+  if (!obj) return 'Unknown objective token.'
+  if (obj.carrierUnitId) return 'That objective token is already claimed.'
+  if (!claimableObjectives(s, u.id).some((o) => o.id === obj.id)) {
+    log(tx, `${charName(u)} must be within Range 1 of the objective token.`)
+    return 'Objective token is out of range.'
+  }
+  const cost = gameConstants.objectiveActionCost
+  if (u.energy < cost) {
+    log(tx, `Not enough energy for an Objective Action (need ${cost}).`)
+    return 'Not enough energy.'
+  }
+  spendActionEnergy(tx, u, cost)
+  obj.carrierUnitId = u.id
+  obj.x = u.pos.x
+  obj.y = u.pos.y
+  log(tx, `${charName(u)} claims an objective token (−${cost} EN).`)
+  tx.events.push({ type: 'objectiveClaimed', objectiveId: obj.id, unitId: u.id })
+}
+
+function dropObjective(tx: Tx, objectiveId: string, x: number, y: number): HandlerResult {
+  const s = tx.s
+  const drops = s.pendingDrops ?? []
+  const drop = drops.find((d) => d.objectiveId === objectiveId)
+  const obj = s.objectives.find((o) => o.id === objectiveId)
+  if (!drop || !obj) return 'That objective token is not waiting to be placed.'
+  const tx2 = clampCell(x)
+  const ty2 = clampCell(y)
+  if (!dropSquareOk(drop.from, tx2, ty2)) {
+    log(tx, 'Place a dropped objective token within Range 1 of the Downed unit.')
+    return 'Square is not within Range 1 of the Downed unit.'
+  }
+  obj.x = tx2
+  obj.y = ty2
+  s.pendingDrops = drops.filter((d) => d !== drop)
+  log(tx, `${playerLabel(s, drop.seat)} placed the dropped objective token at ${tx2},${ty2}.`)
+}
+
 /** Defensive Action (08-unit-actions): spend Energy to gain 1 Shield; ends the turn. */
 function defend(tx: Tx, unitId: string): HandlerResult {
   const s = tx.s
@@ -710,6 +848,8 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
   acting.activated = true
   acting.freeMoveRemaining = 0
   s.activation = null
+  // Dropped tokens not placed by now stay where they fell.
+  s.pendingDrops = []
   const name = charName(acting)
   const other = otherSeat(s.activeSeat)
   if (hasReadyUnit(s, other) || hasReadyUnit(s, s.activeSeat)) {
@@ -764,6 +904,7 @@ function endRound(tx: Tx) {
 
   if (checkWipeout(tx)) return
   if (round >= gameConstants.maxRounds) {
+    scoreEndOfGame(tx)
     finishByScore(tx, 'rounds')
     return
   }
@@ -812,10 +953,27 @@ function checkWipeout(tx: Tx): boolean {
   }
   const a = wiped('A')
   const b = wiped('B')
+  if (!a && !b) return false
+  scoreEndOfGame(tx)
   if (a && b) finishByScore(tx, 'wipeout')
   else if (a) finish(tx, 'B', 'wipeout')
   else if (b) finish(tx, 'A', 'wipeout')
   return a || b
+}
+
+/** Scenario scoring that happens "after the game ends" (Bomb Threat). */
+function scoreEndOfGame(tx: Tx) {
+  const s = tx.s
+  if (s.scenarioId !== BOMB_THREAT) return
+  const scenario = currentScenario(s)!
+  const tally = bombThreatTally(s)
+  for (const seat of ['A', 'B'] as const) {
+    if (!tally[seat]) continue
+    s.objectiveTokens[seat] += tally[seat]
+    const pts = tally[seat] * scenario.objectivePoints
+    s.scores[seat] += pts
+    log(tx, `${playerLabel(s, seat)} scores ${tally[seat]} objective token${tally[seat] === 1 ? '' : 's'} (${pts} pts).`)
+  }
 }
 
 function finishByScore(tx: Tx, reason: MatchEndReason) {
@@ -825,6 +983,7 @@ function finishByScore(tx: Tx, reason: MatchEndReason) {
 
 function finish(tx: Tx, winner: MatchWinner, reason: MatchEndReason) {
   const s = tx.s
+  s.pendingDrops = []
   s.status = 'finished'
   s.winner = winner
   s.endReason = reason
@@ -984,6 +1143,36 @@ function adjustStatus(tx: Tx, unitId: string, status: StatusId, delta: number): 
 }
 
 /**
+ * Objective tokens carried by a unit that was just Downed. Special Target: the other player
+ * claims the token and scores it. Otherwise the token drops where the unit fell and its
+ * player may place it within Range 1.
+ */
+function releaseObjectives(tx: Tx, u: UnitState) {
+  const s = tx.s
+  const carried = s.objectives.filter((o) => o.carrierUnitId === u.id)
+  if (!carried.length) return
+  const other = otherSeat(u.seat)
+  const scenario = currentScenario(s)
+  for (const o of carried) {
+    if (s.scenarioId === SPECIAL_TARGET) {
+      const pts = scenario?.objectivePoints ?? 0
+      s.objectives = s.objectives.filter((x) => x.id !== o.id)
+      s.objectiveTokens[other] += 1
+      s.scores[other] += pts
+      log(tx, `${playerLabel(s, other)} claims the objective token on ${charName(u)} (${pts} pts).`)
+      tx.events.push({ type: 'objectiveScored', objectiveId: o.id, seat: other, points: pts })
+      continue
+    }
+    o.carrierUnitId = null
+    o.x = u.pos.x
+    o.y = u.pos.y
+    s.pendingDrops = [...(s.pendingDrops ?? []), { objectiveId: o.id, seat: u.seat, from: { x: u.pos.x, y: u.pos.y } }]
+    log(tx, `${charName(u)} drops an objective token. ${playerLabel(s, u.seat)} may place it within Range 1.`)
+    tx.events.push({ type: 'objectiveDropped', objectiveId: o.id, unitId: u.id })
+  }
+}
+
+/**
  * A unit reached 0 HP (14-downed). The opponent scores its point value the first time only
  * (06-winning), and its controller draws an Epic Card (05-epic-cards).
  */
@@ -1001,5 +1190,6 @@ function downUnit(tx: Tx, u: UnitState) {
     log(tx, `${charName(u)} downed. ${other} scores ${pts} pts.`)
     tx.events.push({ type: 'unitDowned', unitId: u.id, scoringSeat: other, points: pts })
   }
+  releaseObjectives(tx, u)
   drawEpic(tx, u.seat)
 }

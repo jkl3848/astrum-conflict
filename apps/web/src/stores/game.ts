@@ -9,6 +9,8 @@ import {
   canPlayEpicNow as canPlayEpicNowSel,
   canSeeEpicHand as canSeeEpicHandSel,
   canStart as canStartSel,
+  claimableObjectives,
+  SPECIAL_TARGET,
   createMatchState,
   findUnit,
   firstReadyUnit,
@@ -103,6 +105,29 @@ export const useGameStore = defineStore('game', () => {
   /** Last rejected target choice, shown next to the target list. */
   const targetError = ref<string | null>(null)
   const pendingRoll = computed(() => (game.value ? pendingRollSel(game.value) : null))
+
+  // --- scenario objectives ---------------------------------------------------------
+  /** 'buildings' or 'objectives' while in setup, null otherwise. */
+  const setupStep = computed(() =>
+    game.value?.status === 'setup' ? (game.value.setupStep ?? 'buildings') : null,
+  )
+  /** Rules 02-game-setup: Player B chooses the scenario (anyone in local hotseat). */
+  const canChooseScenario = computed(
+    () => setupStep.value === 'buildings' && (game.value?.playMode === 'local' || mySeat.value === 'B'),
+  )
+  /** Whether this device places the next setup objective token. */
+  const canPlaceObjective = computed(() => {
+    const g = game.value
+    if (setupStep.value !== 'objectives' || !g?.setupSeat) return false
+    return g.playMode === 'local' || mySeat.value === g.setupSeat
+  })
+  /** A dropped token this device may place now (the first, if several). */
+  const myPendingDrop = computed(() => {
+    const g = game.value
+    if (g?.status !== 'playing') return null
+    return (g.pendingDrops ?? []).find((d) => g.playMode === 'local' || d.seat === mySeat.value) ?? null
+  })
+  const claimable = computed(() => (game.value ? claimableObjectives(game.value, selectedUnitId.value) : []))
 
   /** Run an action through the rules engine and adopt the resulting state. */
   function dispatch(action: MatchAction): ApplyResult | null {
@@ -401,12 +426,38 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function confirmSetup() {
+    selectedBuildingId.value = null
     dispatch({ type: 'confirmSetup' })
+  }
+
+  function setScenario(scenarioId: string) {
+    dispatch({ type: 'setScenario', scenarioId })
+  }
+
+  function placeObjectiveAt(x: number, y: number) {
+    dispatch({ type: 'placeObjective', x, y })
+  }
+
+  function objectiveAction(objectiveId: string) {
+    if (!selectedUnitId.value) return
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'objectiveAction', unitId: selectedUnitId.value, objectiveId })
+  }
+
+  function dropObjectiveAt(x: number, y: number) {
+    const drop = myPendingDrop.value
+    if (drop) dispatch({ type: 'dropObjective', objectiveId: drop.objectiveId, x, y })
   }
 
   // --- play ------------------------------------------------------------------------
 
   function selectUnit(id: string) {
+    // Special Target setup: clicking one of your units puts the objective token on it.
+    if (setupStep.value === 'objectives' && game.value?.scenarioId === SPECIAL_TARGET) {
+      dispatch({ type: 'placeObjective', unitId: id })
+      return
+    }
     // While choosing a target, clicking another unit (board or list) targets it.
     if (targetingAbilityId.value && id !== selectedUnitId.value) {
       chooseTarget(id)
@@ -562,6 +613,15 @@ export const useGameStore = defineStore('game', () => {
     canStart,
     startMatch,
     confirmSetup,
+    setupStep,
+    canChooseScenario,
+    canPlaceObjective,
+    myPendingDrop,
+    claimable,
+    setScenario,
+    placeObjectiveAt,
+    objectiveAction,
+    dropObjectiveAt,
     selectBuilding,
     clearBuildingSelection,
     moveBuildingTo,

@@ -42,12 +42,31 @@ export interface DiceRollView {
   rerolls?: number
 }
 
-/** An objective token on the board (Control Point: the center square of a building). */
+/**
+ * A scenario objective token. It lies on square (x, y), or is carried by `carrierUnitId`
+ * (Bomb Threat after an Objective Action, Special Target from setup), in which case (x, y)
+ * follows the carrier.
+ */
 export interface ObjectiveMarker {
   id: string
-  buildingId: string
+  /** Building the token was placed in during setup, if any. */
+  buildingId: string | null
   x: number
   y: number
+  carrierUnitId?: string | null
+}
+
+/** Setup runs in steps: place buildings (and pick the scenario), then objective tokens. */
+export type SetupStep = 'buildings' | 'objectives'
+
+/**
+ * A token dropped by a Downed carrier. It lies on the carrier's square until `seat` (the
+ * carrier's player) places it within Range 1 of `from` (09-unit-actions "Objective Actions").
+ */
+export interface PendingDrop {
+  objectiveId: string
+  seat: SeatId
+  from: { x: number; y: number }
 }
 
 export type MatchWinner = SeatId | 'draw'
@@ -105,8 +124,14 @@ export interface MatchState {
   lastRoll: DiceRollView | null
   /** In-progress activation, or null between activations. */
   activation: ActivationState | null
-  /** Scenario objective tokens on the board, placed when setup is confirmed. */
+  /** Scenario objective tokens on the board, placed during the setup 'objectives' step. */
   objectives: ObjectiveMarker[]
+  /** Current setup step while status is 'setup' (absent on older states: 'buildings'). */
+  setupStep?: SetupStep
+  /** Seat placing the next objective token during the 'objectives' step. */
+  setupSeat?: SeatId | null
+  /** Dropped tokens waiting for their player to place them. */
+  pendingDrops?: PendingDrop[]
   /** Objective tokens each seat has earned (each worth the scenario's objectivePoints). */
   objectiveTokens: Record<SeatId, number>
   /** Set when status becomes 'finished'. */
