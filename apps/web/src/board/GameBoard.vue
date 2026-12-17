@@ -13,7 +13,8 @@ import { getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
 const store = useGameStore()
-const units = computed(() => store.game?.units ?? [])
+// Units removed from the board (replaced by Corrupted, or destroyed Corrupted) leave no token.
+const units = computed(() => (store.game?.units ?? []).filter((u) => !u.removed))
 const buildings = computed(() => store.game?.buildings ?? [])
 const objectives = computed(() => store.game?.objectives ?? [])
 const terrain = computed(() => store.game?.terrain ?? [])
@@ -51,7 +52,15 @@ const hint = computed(() => {
       : 'Click a building to select it, then click empty board to place it'
   }
   if (g.status !== 'playing') return `${MAP_SIZE}×${MAP_SIZE}`
-  if (store.targetingAbility) return `${store.targetingAbility.name} · Click a gold-ringed unit to target it`
+  if (store.targetingAbility?.createTerrain) {
+    return `${store.targetingAbility.name} · Click a blue square in range to create the Ice Wall`
+  }
+  if (store.targetingAbility?.consume?.kind === 'downed') {
+    return `${store.targetingAbility.name} · Pick a Downed unit in the target list`
+  }
+  if (store.targetingAbility) {
+    return `${store.targetingAbility.name} · Click a gold-ringed unit${store.terrainOptions.length ? ' or an Ice Wall' : ''} to target it`
+  }
   const seatName = g.players[g.activeSeat].name || `Player ${g.activeSeat}`
   if (store.activatingUnitId) {
     const acting = g.units.find((u) => u.id === store.activatingUnitId)
@@ -102,6 +111,7 @@ function onCell(x: number, y: number) {
   }
   if (g.status !== 'playing') return
   if (!store.selectedUnitId) return
+  if (store.targetingAbility && store.targetSquare(x, y)) return
   store.moveSelectedTo(x, y)
 }
 
@@ -152,7 +162,18 @@ const camPos: [number, number, number] = [
         :selected="b.id === store.selectedBuildingId"
         @select="onBuilding(b.id)"
       />
-      <TerrainBlock v-for="t in terrain" :key="t.id" :x="t.x" :y="t.y" :height="t.height" />
+      <TerrainBlock
+        v-for="t in terrain"
+        :key="t.id"
+        :x="t.x"
+        :y="t.y"
+        :height="t.height"
+        :kind="t.kind"
+        :breakable="t.breakable"
+        :max-breakable="t.maxBreakable"
+        :targetable="store.terrainOptions.some((o) => o.unitId === t.id && !o.reason)"
+        @select="onCell(t.x, t.y)"
+      />
       <ObjectiveToken
         v-for="o in objectives"
         :key="o.id"

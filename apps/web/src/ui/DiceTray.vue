@@ -12,7 +12,8 @@ const targetName = computed(() => (target.value ? getCharacter(target.value.char
 const roller = computed(() => store.game?.units.find((u) => u.id === roll.value?.unitId) ?? null)
 const nameOf = (id: string) => {
   const u = store.game?.units.find((x) => x.id === id)
-  return u ? getCharacter(u.characterId)?.name ?? id : id
+  if (u) return getCharacter(u.characterId)?.name ?? id
+  return store.game?.terrain?.some((t) => t.id === id && t.kind === 'ice-wall') ? 'Ice Wall' : id
 }
 /** Multi-target rolls list each target's own result. */
 const multi = computed(() => (roll.value?.targets?.length ?? 0) > 1)

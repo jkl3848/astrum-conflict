@@ -353,7 +353,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
             Building {{ b.id }} · {{ b.w }}×{{ b.h }} · door {{ b.entrance }}
           </button>
           <div
-            v-for="u in store.game.units"
+            v-for="u in store.game.units.filter((x) => !x.removed)"
             :key="u.id"
             class="w-full cursor-pointer rounded border-2 border-black/50 bg-black/35 p-2 text-left"
             :class="{

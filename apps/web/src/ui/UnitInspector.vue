@@ -6,13 +6,15 @@ import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
 import { closeKeywordTips } from '../lib/keywordTips'
 import TargetPicker from './TargetPicker.vue'
-import { abilityNeedsTarget, abilitySpentReason, formatRange, gameConstants } from '@astrum/game'
+import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, formatRange, gameConstants } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
 }>()
 
 const store = useGameStore()
+/** Defense including Siphon's +1 per nearby Corrupted unit. */
+const defense = computed(() => (store.game ? effectiveDefense(store.game, props.unit) : props.unit.defense))
 const character = computed(() => getCharacter(props.unit.characterId))
 const upgrades = computed(() =>
   props.unit.upgradeIds.map((id) => getUpgrade(id)).filter((u): u is NonNullable<typeof u> => Boolean(u)),
@@ -35,6 +37,11 @@ function rollLabel(ab: Ability) {
   if (ab.area && ab.dice > 0) {
     return `Roll ${formula(ab)} vs all ${ab.area === 'enemies' ? 'enemies' : 'units'} in range · spend ${ab.energy} EN`
   }
+  if (store.targetingAbilityId === ab.id) {
+    return ab.createTerrain ? 'Choosing square… (click to cancel)' : 'Choosing target… (click to cancel)'
+  }
+  if (ab.createTerrain) return `Choose a square · spend ${ab.energy} EN`
+  if (ab.consume && ab.dice <= 0) return `Choose a ${ab.consume.kind === 'downed' ? 'Downed' : 'Corrupted'} unit · spend ${ab.energy} EN`
   if (ab.dice <= 0) return `Use · spend ${ab.energy} EN`
   if (abilityNeedsTarget(ab)) {
     return store.targetingAbilityId === ab.id
@@ -74,7 +81,7 @@ function useAbility(ab: Ability) {
           class="flex h-10 w-10 items-center justify-center rounded-sm border-2 border-black bg-[#c5ccd4] font-bold text-black"
           title="Defense"
         >
-          {{ unit.defense }}
+          {{ defense }}
         </div>
       </div>
       <div class="mt-3 grid grid-cols-2 gap-2 text-sm">

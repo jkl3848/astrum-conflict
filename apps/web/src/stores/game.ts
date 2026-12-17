@@ -3,6 +3,8 @@ import { computed, ref, toRaw } from 'vue'
 import {
   abilityNeedsTarget,
   abilityTargets,
+  createTerrainSquares,
+  terrainTargets,
   applyAction,
   canActWith as canActWithSel,
   canEditSeat as canEditSeatSel,
@@ -109,6 +111,18 @@ export const useGameStore = defineStore('game', () => {
       ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
       : [],
   )
+  /** Breakable terrain (Ice Walls) the targeting attack could hit instead of a unit. */
+  const terrainOptions = computed(() =>
+    game.value && targetingAbilityId.value
+      ? terrainTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
+      : [],
+  )
+  /** Squares the targeting ability could create terrain on (Frozen Barrier). */
+  const terrainSquares = computed(() =>
+    game.value && targetingAbility.value?.createTerrain
+      ? new Set(createTerrainSquares(game.value, selectedUnitId.value, targetingAbility.value.id))
+      : new Set<string>(),
+  )
   /** Last rejected target choice, shown next to the target list. */
   const targetError = ref<string | null>(null)
   const pendingRoll = computed(() => (game.value ? pendingRollSel(game.value) : null))
@@ -147,7 +161,9 @@ export const useGameStore = defineStore('game', () => {
       for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++) if (fn(x, y)) keys.add(`${x},${y}`)
     }
     const deployer = selectedUnit.value
-    if (setupStep.value === 'deploy' && deployer && canDeploySeat(deployer.seat)) {
+    if (terrainSquares.value.size) {
+      for (const k of terrainSquares.value) keys.add(k)
+    } else if (setupStep.value === 'deploy' && deployer && canDeploySeat(deployer.seat)) {
       for (const p of allZoneSquares()) {
         const zone = zoneAt(p.x, p.y)
         const claimed = g.units.some((o) => o.seat !== deployer.seat && zoneAt(o.pos.x, o.pos.y) === zone)
@@ -556,7 +572,7 @@ export const useGameStore = defineStore('game', () => {
   /** Attack/heal abilities enter targeting mode; others are used right away. */
   function useAbility(ability: Ability) {
     if (!selectedUnitId.value) return
-    if (abilityNeedsTarget(ability)) {
+    if (abilityNeedsTarget(ability) || ability.createTerrain) {
       const same = targetingAbilityId.value === ability.id
       cancelTargeting()
       if (!same) targetingAbilityId.value = ability.id
@@ -579,6 +595,44 @@ export const useGameStore = defineStore('game', () => {
     const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetUnitId })
     if (res?.ok) cancelTargeting()
     else targetError.value = res?.error ?? null
+  }
+
+  /** Attack a Breakable terrain piece with the targeting ability. */
+  function chooseTerrainTarget(terrainId: string) {
+    const abilityId = targetingAbilityId.value
+    if (!abilityId || !selectedUnitId.value) return
+    const option = terrainOptions.value.find((o) => o.unitId === terrainId)
+    if (!option) return
+    if (option.reason) {
+      targetError.value = option.reason
+      return
+    }
+    resolvePendingRoll()
+    const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetTerrainId: terrainId })
+    if (res?.ok) cancelTargeting()
+    else targetError.value = res?.error ?? null
+  }
+
+  /**
+   * A board click while targeting: create terrain there (Frozen Barrier), or attack the
+   * Breakable terrain on it. Returns whether the click was used.
+   */
+  function targetSquare(x: number, y: number): boolean {
+    const ability = targetingAbility.value
+    if (!ability || !selectedUnitId.value || !game.value) return false
+    if (ability.createTerrain) {
+      resolvePendingRoll()
+      const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id, targetSquare: { x, y } })
+      if (res?.ok) cancelTargeting()
+      else targetError.value = res?.error ?? null
+      return true
+    }
+    const piece = (game.value.terrain ?? []).find((t) => t.x === x && t.y === y && t.breakable !== undefined)
+    if (piece) {
+      chooseTerrainTarget(piece.id)
+      return true
+    }
+    return false
   }
 
   function targetStateFor(unitId: string): TargetState {
@@ -652,6 +706,9 @@ export const useGameStore = defineStore('game', () => {
     pendingRoll,
     cancelTargeting,
     chooseTarget,
+    chooseTerrainTarget,
+    targetSquare,
+    terrainOptions,
     targetStateFor,
     rerollDice,
     applyRoll,
