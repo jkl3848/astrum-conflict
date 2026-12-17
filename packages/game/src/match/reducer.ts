@@ -14,7 +14,7 @@ import {
   placementError,
   type SeatId,
 } from './board.js'
-import { abilityNeedsTarget, unitAbilities, unitTraits } from './rules.js'
+import { abilityNeedsTarget, freeMovementFor, unitAbilities, unitTraits } from './rules.js'
 import {
   canActWith,
   canPlayEpicNow,
@@ -407,7 +407,7 @@ function beginActivation(tx: Tx, u: UnitState) {
     unitId: u.id,
     origin: { x: u.pos.x, y: u.pos.y },
     // Slow: cannot take free movement.
-    freeBudget: u.statuses.slow ? 0 : u.freeMoveRemaining,
+    freeBudget: u.statuses.slow ? 0 : freeMovementFor(u),
     energyBudget: u.energy,
     abilityEnergySpent: 0,
   }
@@ -752,7 +752,7 @@ function endRound(tx: Tx) {
     if (r.downed) downUnit(tx, u)
   }
 
-  s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses })
+  s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses, freeMovement: freeMovementFor })
   log(tx, 'Units unexhausted, Energy replenished, 1 of each status token removed.')
   const gained = scoreObjectives(tx)
   tx.events.push({
@@ -897,7 +897,7 @@ function playEpic(tx: Tx, cardId: string, targetUnitId: string | null): HandlerR
   target.exhausted = []
   // Stunned: cannot gain Energy.
   target.energy = target.statuses.stunned ? 0 : target.maxEnergy
-  target.freeMoveRemaining = gameConstants.freeMovement
+  target.freeMoveRemaining = freeMovementFor(target)
   zone.hand.splice(idx, 1)
   zone.discard.push(cardId)
   log(tx, `Played ${card.name} on ${getCharacter(target.characterId)?.name}. They are ready to activate.`)

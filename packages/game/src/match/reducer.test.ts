@@ -13,6 +13,7 @@ import {
 } from './selectors.js'
 import { placementError, DEFAULT_BUILDINGS } from './board.js'
 import { sampleLists } from './setup.js'
+import { freeMovementFor } from './rules.js'
 import { createMatchState, type MatchState } from './state.js'
 import type { UnitState } from '../types.js'
 
@@ -158,7 +159,8 @@ describe('lobby', () => {
       ['B-siphon-2', 23, 21],
     ])
     const eagle = unit(s, EAGLE)
-    expect(eagle).toMatchObject({ hp: 5, maxHp: 5, energy: 6, freeMoveRemaining: gameConstants.freeMovement })
+    // Eagle's passive: +1 MOVEMENT.
+    expect(eagle).toMatchObject({ hp: 5, maxHp: 5, energy: 6, freeMoveRemaining: gameConstants.freeMovement + 1 })
   })
 
   it('quickStart assigns sample lists and starts', () => {
@@ -215,20 +217,21 @@ describe('movement', () => {
   it('spends free movement first, then energy', () => {
     let s = playing()
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 })
-    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 2 }, freeMoveRemaining: 0, energy: 6 })
-    expect(s.activation).toMatchObject({ unitId: EAGLE, origin: { x: 0, y: 0 }, freeBudget: 2, energyBudget: 6 })
+    // Eagle has 3 free movement (2 + its +1 MOVEMENT passive).
+    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 2 }, freeMoveRemaining: 1, energy: 6 })
+    expect(s.activation).toMatchObject({ unitId: EAGLE, origin: { x: 0, y: 0 }, freeBudget: 3, energyBudget: 6 })
 
     // Re-move during the same activation is measured from the origin.
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 5 })
-    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 5 }, freeMoveRemaining: 0, energy: 3 })
-    expect(s.log[0].text).toBe('Eagle moved to 0,5 (2 free + 3 EN from start)')
+    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 5 }, freeMoveRemaining: 0, energy: 4 })
+    expect(s.log[0].text).toBe('Eagle moved to 0,5 (3 free + 2 EN from start)')
   })
 
   it('re-moving closer to the origin refunds budget', () => {
     let s = playing()
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 5 })
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 1 })
-    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 1 }, freeMoveRemaining: 1, energy: 6 })
+    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 1 }, freeMoveRemaining: 2, energy: 6 })
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 0 })
     expect(s.log[0].text).toMatch(/back to start/)
   })
@@ -236,14 +239,14 @@ describe('movement', () => {
   it('acting commits movement: moving afterwards is paid from where the unit stands', () => {
     let s = placeAt(playing(), [WOLFFE, 0, 3])
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 })
-    expect(unit(s, EAGLE)).toMatchObject({ freeMoveRemaining: 0, energy: 6 })
+    expect(unit(s, EAGLE)).toMatchObject({ freeMoveRemaining: 1, energy: 6 })
     s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0, 0]) }))
     s = ok(s, { type: 'resolveRoll' })
     expect(unit(s, EAGLE).energy).toBe(4)
-    expect(s.activation).toMatchObject({ origin: { x: 0, y: 2 }, freeBudget: 0, energyBudget: 4 })
-    // Stepping back to the start square is no longer free.
+    expect(s.activation).toMatchObject({ origin: { x: 0, y: 2 }, freeBudget: 1, energyBudget: 4 })
+    // Stepping back to the start square is no longer free: 1 free + 1 EN.
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 0 })
-    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 0 }, freeMoveRemaining: 0, energy: 2 })
+    expect(unit(s, EAGLE)).toMatchObject({ pos: { x: 0, y: 0 }, freeMoveRemaining: 0, energy: 3 })
     expect(reachableFor(s, EAGLE).has('0,3')).toBe(false)
   })
 
@@ -252,7 +255,7 @@ describe('movement', () => {
     s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0, 0]) }))
     s = ok(s, { type: 'resolveRoll' })
     s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 2, y: 1 })
-    expect(unit(s, EAGLE)).toMatchObject({ freeMoveRemaining: 0, energy: 4 })
+    expect(unit(s, EAGLE)).toMatchObject({ freeMoveRemaining: 1, energy: 4 })
   })
 
   it('a Slowed unit gets no free movement after acting either', () => {
@@ -265,10 +268,10 @@ describe('movement', () => {
 
   it('rejects moves beyond the budget and moves onto allies', () => {
     const s = playing()
-    // free 2 + 6 energy = 8 squares
-    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 9 }).ok).toBe(false)
+    // free 3 + 6 energy = 9 squares
+    expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 10 }).ok).toBe(false)
     expect(apply(s, { type: 'moveUnit', unitId: EAGLE, x: 1, y: 0 }).ok).toBe(false)
-    expect(reachableFor(s, EAGLE).has('0,8')).toBe(true)
+    expect(reachableFor(s, EAGLE).has('0,9')).toBe(true)
     expect(reachableFor(s, EAGLE).has('1,0')).toBe(false)
   })
 
@@ -297,8 +300,8 @@ describe('movement', () => {
   it('reach cells mark free vs energy squares from the anchor', () => {
     const cells = reachCellsFor(playing(), EAGLE)
     const at = (x: number, y: number) => cells.find((c) => c.x === x && c.y === y)
-    expect(at(0, 2)).toMatchObject({ cost: 2, energyCost: 0, free: true })
-    expect(at(0, 4)).toMatchObject({ cost: 4, energyCost: 2, free: false })
+    expect(at(0, 3)).toMatchObject({ cost: 3, energyCost: 0, free: true })
+    expect(at(0, 4)).toMatchObject({ cost: 4, energyCost: 1, free: false })
   })
 })
 
@@ -316,10 +319,10 @@ describe('abilities', () => {
     let s = placeAt(playing(), [WOLFFE, 1, 1])
     s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE })
     s = ok(s, { type: 'resolveRoll' })
-    // budget now 2 free + (6 - 2) energy = 6
-    expect(reachableFor(s, EAGLE).has('0,6')).toBe(true)
-    expect(reachableFor(s, EAGLE).has('0,7')).toBe(false)
-    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 6 })
+    // budget now 3 free + (6 - 2) energy = 7
+    expect(reachableFor(s, EAGLE).has('0,7')).toBe(true)
+    expect(reachableFor(s, EAGLE).has('0,8')).toBe(false)
+    s = ok(s, { type: 'moveUnit', unitId: EAGLE, x: 0, y: 7 })
     expect(unit(s, EAGLE)).toMatchObject({ energy: 0, freeMoveRemaining: 0 })
   })
 
@@ -374,7 +377,7 @@ describe('activation alternation', () => {
     expect(s.activeSeat).toBe('B')
     expect(last.events).toContainEqual({ type: 'roundStarted', round: 2, startingSeat: 'B' })
     for (const u of s.units) {
-      expect(u).toMatchObject({ activated: false, energy: u.maxEnergy, freeMoveRemaining: gameConstants.freeMovement })
+      expect(u).toMatchObject({ activated: false, energy: u.maxEnergy, freeMoveRemaining: freeMovementFor(u) })
     }
   })
 
@@ -442,7 +445,7 @@ describe('downed units and epics', () => {
     const res = apply(s0, { type: 'playEpic', cardId: 'forward', targetUnitId: EAGLE })
     expect(res.ok).toBe(true)
     const s = res.state
-    expect(unit(s, EAGLE)).toMatchObject({ activated: false, energy: 6, freeMoveRemaining: gameConstants.freeMovement })
+    expect(unit(s, EAGLE)).toMatchObject({ activated: false, energy: 6, freeMoveRemaining: 3 })
     expect(s.epics.A).toEqual({ deck: [], hand: ['fight-on-friends'], discard: ['forward'] })
     expect(res.events).toContainEqual({ type: 'epicPlayed', seat: 'A', cardId: 'forward', targetUnitId: EAGLE })
   })
@@ -827,7 +830,7 @@ describe('recovery phase', () => {
     expect(state.round).toBe(2)
     expect(state.phase).toBe('action')
     expect(unit(state, EAGLE)).toMatchObject({ hp: 3, energy: 0, exhausted: [], activated: false, statuses: { bleed: 1, shield: 1 } })
-    expect(unit(state, EAGLE).freeMoveRemaining).toBe(gameConstants.freeMovement)
+    expect(unit(state, EAGLE).freeMoveRemaining).toBe(3)
     expect(unit(state, JACK).hp).toBe(7)
     expect(unit(state, DIVINITY).statuses).toEqual({})
     expect(events).toContainEqual({ type: 'recoveryResolved', round: 1, bleed: [{ unitId: EAGLE, damage: 2, downed: false }], objectiveTokens: { A: 0, B: 0 } })
@@ -910,5 +913,26 @@ describe('end of game', () => {
     expect(s.activeSeat).toBe('A')
     expect(finishRound(s).state.activeSeat).toBe('B')
     expect(finishRound(finishRound(s).state).state.activeSeat).toBe('A')
+  })
+})
+
+describe('movement bonuses', () => {
+  const base = { upgradeIds: [] as string[], statuses: {} }
+  it('reads +X MOVEMENT from passives and upgrades', () => {
+    expect(freeMovementFor({ ...base, characterId: 'eagle' })).toBe(3)
+    expect(freeMovementFor({ ...base, characterId: 'glaciera' })).toBe(3)
+    expect(freeMovementFor({ ...base, characterId: 'wolffe' })).toBe(2)
+    expect(freeMovementFor({ ...base, characterId: 'reaper', upgradeIds: ['cardio-training'] })).toBe(3)
+  })
+
+  it('counts a status-conditional bonus only while the unit has that status', () => {
+    expect(freeMovementFor({ ...base, characterId: 'starlight-defender' })).toBe(2)
+    expect(freeMovementFor({ ...base, characterId: 'starlight-defender', statuses: { stealth: 1 } })).toBe(3)
+  })
+
+  it('Slow still removes free movement', () => {
+    const s = patchUnit(playing(), EAGLE, { statuses: { slow: 1 } })
+    const cells = reachCellsFor(s, EAGLE)
+    expect(cells.find((c) => c.x === 0 && c.y === 1)).toMatchObject({ energyCost: 1, free: false })
   })
 })

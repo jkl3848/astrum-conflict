@@ -2,7 +2,7 @@ import { gameConstants, getCharacter } from '../content/bundle.js'
 import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/distance.js'
 import type { Ability, UnitState } from '../types.js'
 import { buildingWallKeys, cellKey, MAP_SIZE, type SeatId } from './board.js'
-import { abilityNeedsTarget, formatRange, rangeBetween, unitAbilities, unitTraits } from './rules.js'
+import { abilityNeedsTarget, formatRange, freeMovementFor, rangeBetween, unitAbilities, unitTraits } from './rules.js'
 import type { MatchState } from './state.js'
 
 export interface ReachCell {
@@ -52,7 +52,7 @@ export function moveAnchor(state: MatchState, unit: UnitState): MoveAnchor {
     }
   }
   // Slow: cannot take free movement.
-  const free = unit.statuses.slow ? 0 : unit.freeMoveRemaining
+  const free = unit.statuses.slow ? 0 : unit.activated ? 0 : freeMovementFor(unit)
   return { x: unit.pos.x, y: unit.pos.y, free, energy: unit.energy }
 }
 

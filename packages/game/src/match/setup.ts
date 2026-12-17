@@ -2,6 +2,7 @@ import { allCharacters, allEpics, allUpgrades, gameConstants, getCharacter } fro
 import { deriveUnitStats } from '../engine/stats.js'
 import type { TeamList, Upgrade, UnitState } from '../types.js'
 import { clampCell, startingSquares, type SeatId } from './board.js'
+import { freeMovementFor } from './rules.js'
 
 export type Rng = () => number
 
@@ -28,7 +29,7 @@ export function makeUnit(
   const c = getCharacter(characterId)
   if (!c) throw new Error(`Unknown character ${characterId}`)
   const stats = deriveUnitStats(c, upgradesFor(upgradeIds))
-  return {
+  const unit: UnitState = {
     id,
     seat,
     characterId,
@@ -45,6 +46,8 @@ export function makeUnit(
     downed: false,
     freeMoveRemaining: gameConstants.freeMovement,
   }
+  unit.freeMoveRemaining = freeMovementFor(unit)
+  return unit
 }
 
 /** Deploy a list into its seat's starting zone, filling row by row. Unit ids are `${seat}-${characterId}-${index}`. */

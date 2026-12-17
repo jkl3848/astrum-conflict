@@ -55,6 +55,31 @@ export function unitTraits(u: Pick<UnitState, 'characterId' | 'upgradeIds'>): Un
   return { keywords, flight: keywords.includes('FLIGHT'), armor, immune }
 }
 
+/** "+X MOVEMENT" sentences, optionally "... WHILE THIS UNIT HAS <STATUS>". */
+const MOVEMENT_BONUS = /^(?:GAIN\s+)?\+(\d+)\s+MOVEMENT(?:\s+WHILE THIS UNIT HAS\s+(\w+))?$/
+
+/**
+ * Free movement for a unit's activation: the base Free Movement plus "+X Movement" from its
+ * passive and upgrades (rules 10-movement: bonus movement applies only to Free Movement).
+ * Bonuses conditional on a status ("+1 MOVEMENT WHILE THIS UNIT HAS STEALTH") count only
+ * while the unit has it. Slow is not applied here.
+ */
+export function freeMovementFor(u: Pick<UnitState, 'characterId' | 'upgradeIds' | 'statuses'>): number {
+  const c = getCharacter(u.characterId)
+  const texts = [c?.passive ?? '', ...upgradesOf(u).map((up) => up.text)]
+  let bonus = 0
+  for (const text of texts) {
+    for (const raw of text.split('.')) {
+      const m = MOVEMENT_BONUS.exec(raw.trim().toUpperCase())
+      if (!m) continue
+      const status = m[2]?.toLowerCase() as StatusId | undefined
+      if (status && !u.statuses[status]) continue
+      bonus += Number(m[1])
+    }
+  }
+  return gameConstants.freeMovement + bonus
+}
+
 /**
  * Range between two units. Abilities list ranges like 0–2 and melee attacks of range 0–0,
  * and Eagle's Soaring Strike moves "to range 0 of the target" — since units cannot share a

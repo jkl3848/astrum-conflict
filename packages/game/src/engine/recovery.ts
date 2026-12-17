@@ -40,7 +40,12 @@ export function applyBleedDamage(
  */
 export function refreshPhase(
   units: UnitState[],
-  opts: { constants: Pick<GameConstants, 'freeMovement'>; statusDefs?: readonly StatusDef[] },
+  opts: {
+    constants: Pick<GameConstants, 'freeMovement'>
+    statusDefs?: readonly StatusDef[]
+    /** Free movement for a unit (with its "+X Movement" bonuses); defaults to the constant. */
+    freeMovement?: (u: UnitState) => number
+  },
 ): UnitState[] {
   const removable = opts.statusDefs
     ? opts.statusDefs.filter((d) => d.removedOnRefresh).map((d) => d.id)
@@ -55,7 +60,7 @@ export function refreshPhase(
       if (n <= 1) delete statuses[id]
       else statuses[id] = n - 1
     }
-    return {
+    const next = {
       ...u,
       energy: u.statuses.stunned ? 0 : u.maxEnergy,
       activated: false,
@@ -63,5 +68,7 @@ export function refreshPhase(
       freeMoveRemaining: opts.constants.freeMovement,
       statuses,
     }
+    if (opts.freeMovement) next.freeMoveRemaining = opts.freeMovement(next)
+    return next
   })
 }
