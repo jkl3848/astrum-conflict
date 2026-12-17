@@ -26,6 +26,8 @@ export interface Ability {
   text?: string
   exhaust?: boolean
   usage?: number
+  /** Status tokens the target gains when the attack hits (rules 16-status-effects). */
+  onHit?: { status: StatusId; count: number }[]
 }
 
 export interface CharacterSlots {

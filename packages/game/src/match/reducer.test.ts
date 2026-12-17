@@ -1195,3 +1195,34 @@ describe('deployment', () => {
     expect(s.objectives[0]).toMatchObject({ carrierUnitId: EAGLE, x: 22, y: 2 })
   })
 })
+
+describe('on-hit statuses', () => {
+  // Seat A's Eagle swapped for Reaper (Basic Attack: melee, "TARGET GAINS +1 BLEED.").
+  const reaperVs = (target: string) =>
+    placeAt(patchUnit(playing(), EAGLE, { characterId: 'reaper' }), [target, 0, 1])
+  const attack = (s: MatchState, target: string, rng: number[]) => {
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: target }, makeCtx({ rng: sequenceRng(rng) }))
+    return s.lastRoll?.pending ? ok(s, { type: 'resolveRoll' }) : s
+  }
+
+  it('a hit applies the ability status to the target', () => {
+    const s = attack(reaperVs(WOLFFE), WOLFFE, [0.99])
+    expect(unit(s, WOLFFE).statuses.bleed).toBe(1)
+  })
+
+  it('a miss applies nothing', () => {
+    const s = attack(reaperVs(WOLFFE), WOLFFE, [0])
+    expect(unit(s, WOLFFE).statuses.bleed).toBeUndefined()
+  })
+
+  it('Immune targets are unaffected', () => {
+    const s = attack(reaperVs(JACK), JACK, [0.99]) // Mountain Jack: IMMUNE: BLEED
+    expect(unit(s, JACK).statuses.bleed).toBeUndefined()
+  })
+
+  it('Glaciera Slows on a hit', () => {
+    let s = placeAt(patchUnit(playing(), EAGLE, { characterId: 'glaciera' }), [WOLFFE, 0, 3])
+    s = attack(s, WOLFFE, [0.99, 0.99])
+    expect(unit(s, WOLFFE).statuses.slow).toBe(1)
+  })
+})

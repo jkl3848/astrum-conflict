@@ -16,6 +16,15 @@ export const abilitySchema = z.object({
   text: z.string().optional(),
   exhaust: z.boolean().optional(),
   usage: z.number().int().optional(),
+  /** Status tokens the target gains when the attack hits (rules 16-status-effects). */
+  onHit: z
+    .array(
+      z.object({
+        status: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']),
+        count: z.number().int().min(1),
+      }),
+    )
+    .optional(),
 })
 
 export const characterSchema = z.object({

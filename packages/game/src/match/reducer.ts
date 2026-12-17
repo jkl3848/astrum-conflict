@@ -885,6 +885,11 @@ function resolveRoll(tx: Tx): HandlerResult {
       : `${source ? charName(source) : 'The attack'} deals no damage to ${charName(target)}.`,
   )
   tx.events.push({ type: 'unitDamaged', unitId: target.id, sourceUnitId: roll.unitId ?? null, damage: dealt, hp: target.hp, cause: 'attack' })
+  // Statuses are applied on a successful attack: at least one die hit (16-status-effects).
+  const ability = source ? unitAbilities(source).find((a) => a.id === roll.abilityId) : null
+  if (roll.hits > 0 && target.hp > 0) {
+    for (const effect of ability?.onHit ?? []) changeStatus(tx, target, effect.status, effect.count)
+  }
   if (target.hp === 0) {
     downUnit(tx, target)
     checkWipeout(tx)
@@ -1248,6 +1253,11 @@ function adjustStatus(tx: Tx, unitId: string, status: StatusId, delta: number): 
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
   if (!Number.isInteger(delta) || delta === 0) return 'Choose how many tokens to add or remove.'
+  return changeStatus(tx, u, status, delta)
+}
+
+/** Add or remove tokens of `status`, respecting Immune and the status's cap. Returns an error or undefined. */
+function changeStatus(tx: Tx, u: UnitState, status: StatusId, delta: number): string | undefined {
   const current = u.statuses[status] ?? 0
   if (delta > 0 && isImmune(u, status)) {
     log(tx, `${charName(u)} is immune to ${status}.`)
@@ -1267,6 +1277,7 @@ function adjustStatus(tx: Tx, unitId: string, status: StatusId, delta: number): 
   // Stunned: remove all Energy.
   if (status === 'stunned' && next > 0) u.energy = 0
   log(tx, `${charName(u)} ${next > current ? 'gains' : 'loses'} ${Math.abs(next - current)} ${status} (${next}).`)
+  return undefined
 }
 
 /**

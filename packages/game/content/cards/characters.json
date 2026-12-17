@@ -115,7 +115,8 @@
         "dice": 2,
         "energy": 3,
         "range": { "min": 0, "max": 3 },
-        "text": "TARGET GAINS 1 SLOW."
+        "text": "TARGET GAINS 1 SLOW.",
+        "onHit": [{ "status": "slow", "count": 1 }]
       },
       {
         "id": "frozen-barrier",
@@ -285,7 +286,8 @@
         "energy": 2,
         "range": { "min": 0, "max": 0 },
         "modifier": 2,
-        "text": "TARGET GAINS +1 BLEED."
+        "text": "TARGET GAINS +1 BLEED.",
+        "onHit": [{ "status": "bleed", "count": 1 }]
       },
       {
         "id": "bloodlust",
