@@ -12,6 +12,8 @@ export interface UnitTraits {
   armor: number
   /** Immune:_ — statuses the unit cannot be affected by. */
   immune: StatusId[]
+  /** Counter — after being attacked, makes a basic attack against the attacker. */
+  counter: boolean
 }
 
 export function upgradesOf(u: Pick<UnitState, 'upgradeIds'>): Upgrade[] {
@@ -33,7 +35,7 @@ const STATUS_IDS = new Set<string>(allStatuses.map((s) => s.id))
  */
 export function unitTraits(u: Pick<UnitState, 'characterId' | 'upgradeIds'>): UnitTraits {
   const c = getCharacter(u.characterId)
-  if (!c) return { keywords: [], flight: false, armor: 0, immune: [] }
+  if (!c) return { keywords: [], flight: false, armor: 0, immune: [], counter: false }
   const stats = deriveUnitStats(c, upgradesOf(u))
   const sentences = (c.passive ?? '').split('.').map((t) => t.trim())
   const keywords = [...stats.keywords, ...sentences]
@@ -52,7 +54,9 @@ export function unitTraits(u: Pick<UnitState, 'characterId' | 'upgradeIds'>): Un
       }
     }
   }
-  return { keywords, flight: keywords.includes('FLIGHT'), armor, immune }
+  // Reaper prints COUNTER as a passive ability rather than a keyword.
+  const counter = keywords.includes('COUNTER') || stats.abilities.some((a) => a.id === 'counter' && a.passive)
+  return { keywords, flight: keywords.includes('FLIGHT'), armor, immune, counter }
 }
 
 /** "+X MOVEMENT" sentences, optionally "... WHILE THIS UNIT HAS <STATUS>". */
@@ -90,9 +94,23 @@ export function rangeBetween(a: Pos, b: Pos): number {
   return distance(a, b, gameConstants.diagonalAlternating) - 1
 }
 
-/** Attack and heal abilities that roll dice resolve against a declared target. */
+/** Attack and heal abilities that roll dice resolve against a declared target (area attacks pick their own). */
 export function abilityNeedsTarget(ability: Ability): boolean {
-  return ability.dice > 0 && (ability.kind === 'melee' || ability.kind === 'ranged' || ability.kind === 'heal')
+  return (
+    ability.dice > 0 &&
+    !ability.area &&
+    (ability.kind === 'melee' || ability.kind === 'ranged' || ability.kind === 'heal')
+  )
+}
+
+/** Why a unit cannot use `ability` again yet (Exhaust / Usage:X), or null. */
+export function abilitySpentReason(u: Pick<UnitState, 'exhausted' | 'usesSpent'>, ability: Ability): string | null {
+  if (ability.passive) return `${ability.name} is not an action.`
+  if (ability.exhaust && u.exhausted.includes(ability.id)) return `${ability.name} is exhausted until the Recovery Phase.`
+  if (ability.usage !== undefined && (u.usesSpent?.[ability.id] ?? 0) >= ability.usage) {
+    return `${ability.name} has no uses left (Usage: ${ability.usage}).`
+  }
+  return null
 }
 
 export function formatRange(ability: Pick<Ability, 'range'>): string {

@@ -1,5 +1,5 @@
 import { contentVersion } from '../content/bundle.js'
-import type { AttackKind, Faction, TeamList, UnitState } from '../types.js'
+import type { AttackKind, Faction, StatusId, TeamList, UnitState } from '../types.js'
 import { defaultBuildings, type BoardBuilding, type SeatId, type TerrainPiece } from './board.js'
 
 export type MatchStatus = 'lobby' | 'setup' | 'playing' | 'finished'
@@ -11,6 +11,15 @@ export interface MatchPlayer {
   name: string
   faction: Faction | null
   ready: boolean
+}
+
+/** One unit an attack roll resolves against, with its own Defense and result. */
+export interface RollTarget {
+  unitId: string
+  defense: number
+  armor: number
+  hits: number
+  damage: number
 }
 
 export interface DiceRollView {
@@ -40,6 +49,15 @@ export interface DiceRollView {
   pending?: boolean
   /** Dice rerolled so far for this roll. */
   rerolls?: number
+  /**
+   * Every unit the roll resolves against (rules 11-combat "Multi-target": one roll, each
+   * target uses its own Defense). Single-target attacks have one entry.
+   */
+  targets?: RollTarget[]
+  /** A Counter attack (does not trigger Counter) or a splash follow-up (does not splash). */
+  followUp?: 'counter' | 'splash'
+  /** Status the attacker gives one hit target when the roll resolves (Timber!). */
+  choose?: { status: StatusId; count: number } | null
 }
 
 /**

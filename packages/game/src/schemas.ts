@@ -5,6 +5,11 @@ export const rangeSchema = z.object({
   max: z.number().int().min(0),
 })
 
+const statusGainSchema = z.object({
+  status: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']),
+  count: z.number().int().min(1),
+})
+
 export const abilitySchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -17,14 +22,20 @@ export const abilitySchema = z.object({
   exhaust: z.boolean().optional(),
   usage: z.number().int().optional(),
   /** Status tokens the target gains when the attack hits (rules 16-status-effects). */
-  onHit: z
-    .array(
-      z.object({
-        status: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']),
-        count: z.number().int().min(1),
-      }),
-    )
+  onHit: z.array(statusGainSchema).optional(),
+  onCrit: z.array(statusGainSchema).optional(),
+  area: z.enum(['all', 'enemies']).optional(),
+  choose: statusGainSchema.optional(),
+  splash: z.object({ range: z.number().int().min(0) }).optional(),
+  self: z
+    .object({
+      heal: z.number().int().min(1).optional(),
+      energy: z.number().int().min(1).optional(),
+      statuses: z.array(statusGainSchema).optional(),
+    })
     .optional(),
+  noCounter: z.boolean().optional(),
+  passive: z.boolean().optional(),
 })
 
 export const characterSchema = z.object({

@@ -53,6 +53,8 @@
       },
       {
         "id": "timber",
+        "area": "enemies",
+        "choose": { "status": "stunned", "count": 1 },
         "name": "TIMBER!",
         "kind": "melee",
         "dice": 3,
@@ -154,6 +156,7 @@
       },
       {
         "id": "ka-sheh-strikes",
+        "noCounter": true,
         "name": "KA-SHEH STRIKES",
         "kind": "melee",
         "dice": 4,
@@ -222,6 +225,7 @@
       },
       {
         "id": "heat-up",
+        "self": { "statuses": [{ "status": "heat", "count": 3 }] },
         "name": "HEAT UP",
         "kind": "special",
         "dice": 0,
@@ -301,6 +305,7 @@
       },
       {
         "id": "counter",
+        "passive": true,
         "name": "COUNTER",
         "kind": "special",
         "dice": 0,

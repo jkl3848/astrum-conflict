@@ -63,7 +63,7 @@ const actionSchema = z.discriminatedUnion('type', [
     type: z.literal('rerollDice'),
     indices: z.array(z.number().int().min(0).max(MAX_DICE - 1)).min(1).max(MAX_DICE),
   }),
-  z.object({ type: z.literal('resolveRoll') }),
+  z.object({ type: z.literal('resolveRoll'), chosenUnitId: optional(id) }),
   z.object({ type: z.literal('defend'), unitId: id }),
   z.object({
     type: z.literal('rollAttack'),

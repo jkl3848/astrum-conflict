@@ -42,8 +42,11 @@ export type MatchAction =
   | { type: 'useAbility'; unitId: string; abilityId: string; targetUnitId?: string | null }
   /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
   | { type: 'rerollDice'; indices: number[] }
-  /** Apply the pending roll's damage/healing to its target. */
-  | { type: 'resolveRoll' }
+  /**
+   * Apply the pending roll's damage/healing. `chosenUnitId` picks the target of a `choose`
+   * effect (Timber!: who gains Stunned) when more than one target was hit.
+   */
+  | { type: 'resolveRoll'; chosenUnitId?: string | null }
   /** Objective Action: spend objectiveActionCost to claim a token in Range 1 (Bomb Threat). */
   | { type: 'objectiveAction'; unitId: string; objectiveId: string }
   /** Place a token your Downed unit dropped, within Range 1 of where it fell. */

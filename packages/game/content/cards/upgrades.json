@@ -6,7 +6,9 @@
     "slot": "gear",
     "restrictions": { "keywords": ["MORTAL"] },
     "text": "HEAL SELF FOR 3 HP. GAIN 2 BLEED. USAGE: 1",
-    "effects": [{ "type": "text" }]
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "adrenaline", "name": "ADRENALINE", "kind": "special", "dice": 0, "energy": 0, "range": { "min": 0, "max": 0 }, "text": "HEAL SELF FOR 3 HP. GAIN 2 BLEED. USAGE: 1", "usage": 1, "self": { "heal": 3, "statuses": [{ "status": "bleed", "count": 2 }] } } }
+    ]
   },
   {
     "id": "at-all-costs",
@@ -23,7 +25,9 @@
     "slot": "trait",
     "restrictions": { "characters": ["blaze"] },
     "text": "AFTER ATTACKING, ROLL AN ATTACK AGAINST EACH UNIT IN RANGE 1 OF THE TARGET. GAIN 1 HEAT.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "burning-splash", "name": "BURNING SPLASH", "kind": "ranged", "dice": 3, "energy": 1, "range": { "min": 1, "max": 4 }, "modifier": -1, "text": "AFTER ATTACKING, ROLL AN ATTACK AGAINST EACH UNIT IN RANGE 1 OF THE TARGET. GAIN 1 HEAT.", "splash": { "range": 1 }, "self": { "statuses": [{ "status": "heat", "count": 1 }] } } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 1, "max": 4 },
@@ -156,7 +160,9 @@
     "slot": "trait",
     "restrictions": { "characters": ["eagle"] },
     "text": "TARGET ALL UNITS IN RANGE.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "hammer-spin", "name": "HAMMER SPIN", "kind": "melee", "dice": 3, "energy": 2, "range": { "min": 0, "max": 1 }, "text": "TARGET ALL UNITS IN RANGE.", "area": "all" } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 0, "max": 1 },
@@ -180,7 +186,9 @@
     "slot": "gear",
     "restrictions": { "characters": ["starlight-defender"] },
     "text": "MOVE TO ANY SQUARE IN RANGE 1 OF THE TARGET.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "katana-slash", "name": "KATANA SLASH", "kind": "melee", "dice": 3, "energy": 2, "range": { "min": 0, "max": 1 }, "modifier": 1, "text": "MOVE TO ANY SQUARE IN RANGE 1 OF THE TARGET." } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 0, "max": 1 },
@@ -205,7 +213,9 @@
     "slot": "gear",
     "restrictions": { "characters": ["mountain-jack"] },
     "text": "MOVE TARGET UP TO RANGE 4.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "launch", "name": "LAUNCH", "kind": "melee", "dice": 3, "energy": 1, "range": { "min": 0, "max": 1 }, "modifier": -1, "text": "MOVE TARGET UP TO RANGE 4." } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 0, "max": 1 },
@@ -270,7 +280,9 @@
     "slot": "gear",
     "restrictions": { "factions": ["villains"] },
     "text": "TARGET GAINS STUNNED AND 1 BLEED. USAGE: 1",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "poison", "name": "POISON", "kind": "melee", "dice": 3, "energy": 1, "range": { "min": 0, "max": 1 }, "text": "TARGET GAINS STUNNED AND 1 BLEED. USAGE: 1", "usage": 1, "onHit": [{ "status": "stunned", "count": 1 }, { "status": "bleed", "count": 1 }] } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 0, "max": 1 },
@@ -321,7 +333,9 @@
     "slot": "trait",
     "restrictions": { "characters": ["reaper"] },
     "text": "GAIN 1 BLEED AND 2 ENERGY. EXHAUST.",
-    "effects": [{ "type": "text" }]
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "reckless", "name": "RECKLESS", "kind": "special", "dice": 0, "energy": 0, "range": { "min": 0, "max": 0 }, "text": "GAIN 1 BLEED AND 2 ENERGY. EXHAUST.", "exhaust": true, "self": { "energy": 2, "statuses": [{ "status": "bleed", "count": 1 }] } } }
+    ]
   },
   {
     "id": "reuse",
@@ -344,7 +358,9 @@
     "slot": "trait",
     "restrictions": { "keywords": ["COSMIC"] },
     "text": "HEAL SELF FOR 1 HP. EXHAUST",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "revitalize", "name": "REVITALIZE", "kind": "special", "dice": 0, "energy": 0, "range": { "min": 0, "max": 0 }, "text": "HEAL SELF FOR 1 HP. EXHAUST", "exhaust": true, "self": { "heal": 1 } } }
+    ],
     "attackLine": { "dice": 3, "kind": "heal" }
   },
   {
@@ -364,7 +380,9 @@
     "slot": "trait",
     "restrictions": { "characters": ["reaper"] },
     "text": "BEFORE ATTACKING, MOVE TO RANGE 1 OF THE TARGET.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "rush", "name": "RUSH", "kind": "melee", "dice": 3, "energy": 1, "range": { "min": 0, "max": 2 }, "modifier": 2, "text": "BEFORE ATTACKING, MOVE TO RANGE 1 OF THE TARGET." } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 0, "max": 2 },
@@ -397,7 +415,9 @@
     "slot": "gear",
     "restrictions": { "characters": ["dr-ivanto"] },
     "text": "TARGET ALL ENEMY UNITS IN RANGE. CRIT APPLIES 1 BLEED.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "scythe", "name": "SCYTHE", "kind": "melee", "dice": 3, "energy": 2, "range": { "min": 0, "max": 1 }, "text": "TARGET ALL ENEMY UNITS IN RANGE. CRIT APPLIES 1 BLEED.", "area": "enemies", "onCrit": [{ "status": "bleed", "count": 1 }] } }
+    ],
     "attackLine": {
       "dice": 3,
       "range": { "min": 0, "max": 1 },
@@ -412,7 +432,9 @@
     "slot": "gear",
     "restrictions": { "characters": ["starlight-defender"] },
     "text": "[1] -1",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "shuriken", "name": "SHURIKEN", "kind": "ranged", "dice": 1, "energy": 1, "range": { "min": 1, "max": 2 }, "modifier": -1 } }
+    ],
     "attackLine": {
       "dice": 1,
       "range": { "min": 1, "max": 2 },
@@ -427,7 +449,9 @@
     "points": 10,
     "slot": "gear",
     "text": "GAIN 1 STEALTH. USAGE: 1",
-    "effects": [{ "type": "text" }]
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "smoke-grenade", "name": "SMOKE GRENADE", "kind": "special", "dice": 0, "energy": 0, "range": { "min": 0, "max": 0 }, "text": "GAIN 1 STEALTH. USAGE: 1", "usage": 1, "self": { "statuses": [{ "status": "stealth", "count": 1 }] } } }
+    ]
   },
   {
     "id": "spiked-hammer",

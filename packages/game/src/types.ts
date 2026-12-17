@@ -27,7 +27,29 @@ export interface Ability {
   exhaust?: boolean
   usage?: number
   /** Status tokens the target gains when the attack hits (rules 16-status-effects). */
-  onHit?: { status: StatusId; count: number }[]
+  onHit?: StatusGain[]
+  /** Status tokens a hit target gains if any die rolled a 6 (e.g. Scythe). */
+  onCrit?: StatusGain[]
+  /**
+   * Multi-target (rules 11-combat "Multi-target"): one roll against every unit in range
+   * ('all') or every enemy in range ('enemies'), each using its own Defense.
+   */
+  area?: 'all' | 'enemies'
+  /** After the roll, the attacker picks one hit target to gain this (e.g. Timber!). */
+  choose?: StatusGain
+  /** After attacking, roll the same attack against each unit within `range` of the target. */
+  splash?: { range: number }
+  /** Effects on the unit itself when it uses the ability. */
+  self?: { heal?: number; energy?: number; statuses?: StatusGain[] }
+  /** Does not trigger Counter. */
+  noCounter?: boolean
+  /** Printed on the card as a reminder (e.g. a keyword), not an action to use. */
+  passive?: boolean
+}
+
+export interface StatusGain {
+  status: StatusId
+  count: number
 }
 
 export interface CharacterSlots {
@@ -177,7 +199,10 @@ export interface UnitState {
   defense: number
   statuses: Partial<Record<StatusId, number>>
   activated: boolean
+  /** Exhaust abilities used since the last refresh. */
   exhausted: string[]
+  /** Times each Usage:X ability has been used this game. */
+  usesSpent?: Record<string, number>
   downed: boolean
   freeMoveRemaining: number
   /**

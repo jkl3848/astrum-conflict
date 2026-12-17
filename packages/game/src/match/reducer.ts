@@ -17,8 +17,16 @@ import {
   TERRAIN_PER_PLAYER,
   type SeatId,
 } from './board.js'
-import { abilityNeedsTarget, freeMovementFor, unitAbilities, unitTraits } from './rules.js'
 import {
+  abilityNeedsTarget,
+  abilitySpentReason,
+  freeMovementFor,
+  rangeBetween,
+  unitAbilities,
+  unitTraits,
+} from './rules.js'
+import {
+  areaTargets,
   canActWith,
   canPlayEpicNow,
   canStart,
@@ -43,6 +51,7 @@ import {
 import {
   clonePlain,
   type DiceRollView,
+  type RollTarget,
   type MatchEndReason,
   type MatchState,
   type MatchWinner,
@@ -240,7 +249,7 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
     case 'rerollDice':
       return rerollDice(tx, action.indices)
     case 'resolveRoll':
-      return resolveRoll(tx)
+      return resolveRoll(tx, action.chosenUnitId ?? null)
     case 'defend':
       return defend(tx, action.unitId)
     case 'rollAttack':
@@ -711,26 +720,71 @@ function critIndices(faces: number[]): number[] {
   return faces.map((f, i) => (f === 6 ? i : -1)).filter((i) => i >= 0)
 }
 
-/** Recompute hits/damage for a roll's current faces. */
+/** Recompute hits/damage for a roll's current faces (every target for multi-target rolls). */
 function scoreRoll(roll: DiceRollView): void {
+  roll.crits = critIndices(roll.faces)
   if (roll.kind === 'heal') {
     const healed = resolveHealDice({ faces: roll.faces, constants: gameConstants })
     roll.modified = roll.faces.map((f) => f + roll.modifier)
     roll.hits = healed
     roll.damage = healed
-    roll.crits = critIndices(roll.faces)
     return
   }
-  const result = resolveAttackDice({
-    faces: roll.faces,
-    modifier: roll.modifier,
-    defense: roll.defense ?? 3,
-    armor: roll.armor ?? 0,
-  })
-  roll.modified = result.modified
-  roll.hits = result.hits
-  roll.damage = result.suggestedDamage
-  roll.crits = result.crits
+  roll.modified = roll.faces.map((f) => f + roll.modifier)
+  const targets = roll.targets ?? []
+  if (!targets.length) {
+    // Untargeted generic roll: scored against a reference Defense only.
+    const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, defense: roll.defense ?? 3, armor: 0 })
+    roll.hits = r.hits
+    roll.damage = r.suggestedDamage
+    return
+  }
+  for (const t of targets) {
+    const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, defense: t.defense, armor: t.armor })
+    t.hits = r.hits
+    t.damage = r.suggestedDamage
+  }
+  roll.hits = Math.max(...targets.map((t) => t.hits))
+  roll.damage = targets.reduce((sum, t) => sum + t.damage, 0)
+  if (targets.length === 1) {
+    roll.defense = targets[0].defense
+    roll.armor = targets[0].armor
+  }
+}
+
+/**
+ * Declare `target` as the target of an attack: it spends Shield for +1 Defense (the engine
+ * always spends it, as it can only help the defender).
+ */
+function declareTarget(tx: Tx, target: UnitState): RollTarget {
+  let defense = target.defense
+  if (target.statuses.shield) {
+    delete target.statuses.shield
+    defense += 1
+    log(tx, `${charName(target)} spends Shield (+1 Defense).`)
+  }
+  return { unitId: target.id, defense, armor: unitTraits(target).armor, hits: 0, damage: 0 }
+}
+
+/** Self effects of an ability (heal, Energy, status tokens), applied when it is used. */
+function applySelfEffects(tx: Tx, u: UnitState, ability: Ability) {
+  const self = ability.self
+  if (!self) return
+  if (self.heal) {
+    const before = u.hp
+    u.hp = Math.min(u.maxHp, u.hp + self.heal)
+    log(tx, `${charName(u)} heals ${u.hp - before} (${u.hp}/${u.maxHp} HP).`)
+  }
+  if (self.energy) {
+    // Stunned: cannot gain Energy.
+    if (u.statuses.stunned) log(tx, `${charName(u)} is Stunned and cannot gain Energy.`)
+    else {
+      u.energy += self.energy
+      if (tx.s.activation?.unitId === u.id) tx.s.activation.energyBudget = u.energy
+      log(tx, `${charName(u)} gains ${self.energy} Energy.`)
+    }
+  }
+  for (const g of self.statuses ?? []) changeStatus(tx, u, g.status, g.count)
 }
 
 function resolveAbility(
@@ -749,26 +803,45 @@ function resolveAbility(
   }
   const pendingErr = rejectIfRollPending(tx)
   if (pendingErr) return pendingErr
+  const spent = opts.untargeted ? null : abilitySpentReason(u, ability)
+  if (spent) {
+    log(tx, spent)
+    return spent
+  }
   if (u.energy < ability.energy) {
     log(tx, `Not enough energy for ${ability.name} (need ${ability.energy}).`)
     return 'Not enough energy.'
   }
-  let target: UnitState | null = null
-  if (!opts.untargeted && abilityNeedsTarget(ability)) {
-    target = findUnit(s, targetUnitId)
+  let targets: UnitState[] = []
+  if (!opts.untargeted && ability.area && ability.dice > 0) {
+    targets = areaTargets(s, u, ability)
+    if (!targets.length) {
+      const msg = `No ${ability.area === 'enemies' ? 'enemy units' : 'units'} in range of ${ability.name}.`
+      log(tx, msg)
+      return msg
+    }
+  } else if (!opts.untargeted && abilityNeedsTarget(ability)) {
+    const target = findUnit(s, targetUnitId)
     const reason = target ? targetingError(s, u, ability, target) : `Choose a target for ${ability.name}.`
     if (reason) {
       log(tx, reason)
       return reason
     }
+    targets = [target!]
   }
   spendActionEnergy(tx, u, ability.energy)
+  if (!opts.untargeted) {
+    // Usage:X / Exhaust (rules 15-keywords).
+    if (ability.exhaust) u.exhausted = [...u.exhausted, ability.id]
+    if (ability.usage !== undefined) u.usesSpent = { ...u.usesSpent, [ability.id]: (u.usesSpent?.[ability.id] ?? 0) + 1 }
+  }
   const isAttack = ability.kind === 'melee' || ability.kind === 'ranged'
   // Stealth: "When this unit makes an attack, remove this token."
   if (isAttack && !opts.untargeted && u.statuses.stealth) {
     delete u.statuses.stealth
     log(tx, `${charName(u)} attacks and loses Stealth.`)
   }
+  if (!opts.untargeted) applySelfEffects(tx, u, ability)
   const modifier = ability.modifier ?? 0
   const formula = diceFormula(ability.dice, modifier)
   const base = {
@@ -779,7 +852,7 @@ function resolveAbility(
     kind: ability.kind,
     unitId: u.id,
     abilityId: ability.id,
-    targetUnitId: target?.id ?? null,
+    targetUnitId: targets.length === 1 ? targets[0].id : null,
   }
   if (ability.dice <= 0) {
     s.lastRoll = { ...base, faces: [], modified: [], hits: 0, damage: 0, crits: [] }
@@ -790,40 +863,56 @@ function resolveAbility(
   const faces = rollD6(ability.dice, tx.ctx.rng)
   const roll: DiceRollView = { ...base, faces, modified: [], hits: 0, damage: 0, crits: [] }
   if (isAttack) {
-    if (target) {
-      let defense = target.defense
-      // Shield: spent when declared the target of an attack for +1 Defense. The engine
-      // always spends it (it can only help the defender).
-      if (target.statuses.shield) {
-        delete target.statuses.shield
-        defense += 1
-        log(tx, `${charName(target)} spends Shield (+1 Defense).`)
-      }
-      roll.defense = defense
-      roll.armor = unitTraits(target).armor
-    } else {
-      roll.defense = 3 // untargeted generic roll: reference Defense only
-    }
+    roll.targets = targets.map((t) => declareTarget(tx, t))
+    if (!targets.length) roll.defense = 3
+    if (ability.choose) roll.choose = { ...ability.choose }
   }
   scoreRoll(roll)
-  roll.pending = Boolean(target)
+  roll.pending = targets.length > 0
   roll.rerolls = 0
   s.lastRoll = roll
-  const vs = target ? ` vs ${charName(target)}` : ''
-  const outcome = target
-    ? ability.kind === 'heal'
-      ? ` → ${roll.damage} heal`
-      : ` → ${roll.hits} hit${roll.hits === 1 ? '' : 's'}${roll.armor ? `, −${roll.armor} armor` : ''} = ${roll.damage} damage (Def ${roll.defense})`
-    : ability.kind === 'heal'
-      ? ` → ${roll.damage} heal successes`
-      : ''
-  log(tx, `${ability.name}${vs} ${formula}: [${faces.join(', ')}]${outcome} (−${ability.energy} EN)`)
+  logRoll(tx, roll, `(−${ability.energy} EN)`)
   tx.events.push({ type: 'diceRolled', unitId: u.id, roll: s.lastRoll })
-  if (roll.pending && !canAffordReroll(u)) return resolveRoll(tx)
+  if (roll.pending && !canAffordReroll(u) && !chooseNeeded(s, roll)) return resolveRoll(tx, null)
+}
+
+function logRoll(tx: Tx, roll: DiceRollView, suffix: string) {
+  const targets = roll.targets ?? []
+  let outcome = ''
+  if (roll.kind === 'heal') {
+    const t = findUnit(tx.s, roll.targetUnitId)
+    outcome = t ? ` vs ${charName(t)} → ${roll.damage} heal` : ` → ${roll.damage} heal successes`
+  } else if (targets.length) {
+    outcome =
+      ' → ' +
+      targets
+        .map((t) => {
+          const tu = findUnit(tx.s, t.unitId)
+          return `${tu ? charName(tu) : t.unitId}: ${t.hits} hit${t.hits === 1 ? '' : 's'}${t.armor ? `, −${t.armor} armor` : ''} = ${t.damage} damage (Def ${t.defense})`
+        })
+        .join('; ')
+  }
+  log(tx, `${roll.abilityName} ${roll.formula}: [${roll.faces.join(', ')}]${outcome} ${suffix}`.trim())
 }
 
 function canAffordReroll(u: UnitState): boolean {
   return u.energy >= gameConstants.rerollEnergyCost
+}
+
+/** Hit targets still standing after damage: who a `choose` effect (Timber!) can go to. */
+function chooseCandidates(s: MatchState, roll: DiceRollView): string[] {
+  if (!roll.choose) return []
+  return (roll.targets ?? [])
+    .filter((t) => {
+      const u = findUnit(s, t.unitId)
+      return t.hits > 0 && u && !u.downed && u.hp - t.damage > 0 && !unitTraits(u).immune.includes(roll.choose!.status)
+    })
+    .map((t) => t.unitId)
+}
+
+/** Whether resolving needs the attacker to pick who gets the `choose` effect. */
+function chooseNeeded(s: MatchState, roll: DiceRollView): boolean {
+  return chooseCandidates(s, roll).length > 1
 }
 
 /** Rules 11-combat "Reroll": after an attack roll, reroll any dice for 1 Energy per die. */
@@ -855,19 +944,22 @@ function rerollDice(tx: Tx, indices: number[]): HandlerResult {
     `${charName(u)} rerolled [${before.join(', ')}] → [${fresh.join(', ')}] (−${cost} EN): ${roll.kind === 'heal' ? `${roll.damage} heal` : `${roll.damage} damage`}`,
   )
   tx.events.push({ type: 'diceRerolled', unitId: u.id, indices: unique, roll: clonePlain(roll) })
-  if (!canAffordReroll(u)) return resolveRoll(tx)
+  if (!canAffordReroll(u) && !chooseNeeded(s, roll)) return resolveRoll(tx, null)
 }
 
-/** Apply the pending roll's damage or healing to its target. */
-function resolveRoll(tx: Tx): HandlerResult {
+/**
+ * Apply the pending roll: healing, or damage and on-hit effects to each target. Then
+ * Counter attacks from targets with COUNTER (15-keywords) and any splash follow-up.
+ */
+function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
   const s = tx.s
   const roll = s.lastRoll
   if (!roll?.pending) return 'There is no roll to resolve.'
-  roll.pending = false
   const source = findUnit(s, roll.unitId)
-  const target = findUnit(s, roll.targetUnitId)
-  if (!target || target.downed) return
   if (roll.kind === 'heal') {
+    roll.pending = false
+    const target = findUnit(s, roll.targetUnitId)
+    if (!target || target.downed) return
     // Units cannot heal above their maximum HP (13-healing).
     const before = target.hp
     target.hp = Math.min(target.maxHp, target.hp + roll.damage)
@@ -876,24 +968,131 @@ function resolveRoll(tx: Tx): HandlerResult {
     tx.events.push({ type: 'unitHealed', unitId: target.id, sourceUnitId: roll.unitId ?? '', amount, hp: target.hp })
     return
   }
-  const dealt = Math.min(target.hp, roll.damage)
-  target.hp -= dealt
-  log(
-    tx,
-    dealt
-      ? `${charName(target)} takes ${dealt} damage (${target.hp}/${target.maxHp} HP).`
-      : `${source ? charName(source) : 'The attack'} deals no damage to ${charName(target)}.`,
+  // Timber!: the attacker picks which hit target gains the status.
+  let chosen: string | null = null
+  if (roll.choose) {
+    const candidates = chooseCandidates(s, roll)
+    if (candidates.length === 1) chosen = candidates[0]
+    else if (candidates.length > 1) {
+      if (!chosenUnitId || !candidates.includes(chosenUnitId)) {
+        log(tx, `Choose which target gains ${roll.choose.status}.`)
+        return `Choose which target gains ${roll.choose.status}.`
+      }
+      chosen = chosenUnitId
+    }
+  }
+  roll.pending = false
+  const ability = source ? unitAbilities(source).find((a) => a.id === roll.abilityId) ?? null : null
+  const crit = roll.crits.length > 0
+  const struck: UnitState[] = []
+  for (const t of roll.targets ?? []) {
+    const target = findUnit(s, t.unitId)
+    if (!target || target.downed) continue
+    const dealt = Math.min(target.hp, t.damage)
+    target.hp -= dealt
+    log(
+      tx,
+      dealt
+        ? `${charName(target)} takes ${dealt} damage (${target.hp}/${target.maxHp} HP).`
+        : `${source ? charName(source) : 'The attack'} deals no damage to ${charName(target)}.`,
+    )
+    tx.events.push({ type: 'unitDamaged', unitId: target.id, sourceUnitId: roll.unitId ?? null, damage: dealt, hp: target.hp, cause: 'attack' })
+    // Statuses are applied on a successful attack: at least one die hit (16-status-effects).
+    if (t.hits > 0 && target.hp > 0) {
+      for (const g of ability?.onHit ?? []) changeStatus(tx, target, g.status, g.count)
+      if (crit) for (const g of ability?.onCrit ?? []) changeStatus(tx, target, g.status, g.count)
+      if (roll.choose && chosen === target.id) changeStatus(tx, target, roll.choose.status, roll.choose.count)
+    }
+    if (target.hp === 0) downUnit(tx, target)
+    struck.push(target)
+  }
+  if (checkWipeout(tx)) return
+
+  // Counter: each attacked unit with COUNTER makes a basic attack against the attacker.
+  if (source && roll.followUp !== 'counter' && !ability?.noCounter) {
+    for (const defender of struck) {
+      if (s.status !== 'playing' || source.downed) break
+      if (!defender.downed && unitTraits(defender).counter) counterAttack(tx, defender, source)
+    }
+  }
+
+  // Splash: roll the same attack against each other unit in range of the target.
+  const primary = roll.targets?.length === 1 ? findUnit(s, roll.targets[0].unitId) : null
+  if (ability?.splash && roll.followUp !== 'splash' && primary && source && !source.downed && s.status === 'playing') {
+    const hit = s.units.filter(
+      (o) =>
+        !o.downed &&
+        o.id !== source.id &&
+        o.id !== primary.id &&
+        !o.statuses.stealth &&
+        rangeBetween(primary.pos, o.pos) <= ability.splash!.range,
+    )
+    if (hit.length) {
+      const splash: DiceRollView = {
+        faces: rollD6(ability.dice, tx.ctx.rng),
+        modified: [],
+        modifier: roll.modifier,
+        formula: roll.formula,
+        abilityName: `${ability.name} (splash)`,
+        energySpent: 0,
+        hits: 0,
+        damage: 0,
+        crits: [],
+        kind: roll.kind,
+        unitId: source.id,
+        abilityId: ability.id,
+        targetUnitId: hit.length === 1 ? hit[0].id : null,
+        targets: hit.map((o) => declareTarget(tx, o)),
+        followUp: 'splash',
+        pending: true,
+        rerolls: 0,
+      }
+      scoreRoll(splash)
+      s.lastRoll = splash
+      logRoll(tx, splash, '(splash)')
+      tx.events.push({ type: 'diceRolled', unitId: source.id, roll: splash })
+      if (!canAffordReroll(source)) return resolveRoll(tx, null)
+    }
+  }
+}
+
+/** A Counter attack: the defender's basic attack, rolled and applied at once (no rerolls). */
+function counterAttack(tx: Tx, defender: UnitState, attacker: UnitState) {
+  const s = tx.s
+  const basic = unitAbilities(defender).find(
+    (a) => a.id === 'basic-attack' && (a.kind === 'melee' || a.kind === 'ranged') && a.dice > 0,
   )
-  tx.events.push({ type: 'unitDamaged', unitId: target.id, sourceUnitId: roll.unitId ?? null, damage: dealt, hp: target.hp, cause: 'attack' })
-  // Statuses are applied on a successful attack: at least one die hit (16-status-effects).
-  const ability = source ? unitAbilities(source).find((a) => a.id === roll.abilityId) : null
-  if (roll.hits > 0 && target.hp > 0) {
-    for (const effect of ability?.onHit ?? []) changeStatus(tx, target, effect.status, effect.count)
+  if (!basic) return
+  // "If the Attacker is outside the Defender's basic attack range, the attack cannot be made."
+  const reason = targetingError(s, defender, basic, attacker)
+  if (reason) {
+    log(tx, `${charName(defender)} cannot Counter: ${reason}`)
+    return
   }
-  if (target.hp === 0) {
-    downUnit(tx, target)
-    checkWipeout(tx)
+  const roll: DiceRollView = {
+    faces: rollD6(basic.dice, tx.ctx.rng),
+    modified: [],
+    modifier: basic.modifier ?? 0,
+    formula: diceFormula(basic.dice, basic.modifier ?? 0),
+    abilityName: `${basic.name} (Counter)`,
+    energySpent: 0,
+    hits: 0,
+    damage: 0,
+    crits: [],
+    kind: basic.kind,
+    unitId: defender.id,
+    abilityId: basic.id,
+    targetUnitId: attacker.id,
+    targets: [declareTarget(tx, attacker)],
+    followUp: 'counter',
+    pending: true,
+    rerolls: 0,
   }
+  scoreRoll(roll)
+  s.lastRoll = roll
+  logRoll(tx, roll, '(Counter)')
+  tx.events.push({ type: 'diceRolled', unitId: defender.id, roll })
+  resolveRoll(tx, null)
 }
 
 /** Objective Action (08-unit-actions): spend Energy to claim a token in Range 1. */

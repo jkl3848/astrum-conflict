@@ -207,6 +207,18 @@ export function abilityTargets(state: MatchState, unitId: string | null | undefi
     .map((t) => ({ unitId: t.id, reason: targetingError(state, u, ability, t) }))
 }
 
+/** Units an area ability would hit from where `unit` stands (rules 11-combat "Multi-target"). */
+export function areaTargets(state: MatchState, unit: UnitState, ability: Ability): UnitState[] {
+  if (!ability.area) return []
+  return state.units.filter(
+    (t) =>
+      t.id !== unit.id &&
+      !t.downed &&
+      (ability.area === 'all' || t.seat !== unit.seat) &&
+      !targetingError(state, unit, ability, t),
+  )
+}
+
 /** A rolled attack/heal waiting for rerolls or resolution. */
 export function pendingRoll(state: MatchState) {
   return state.lastRoll?.pending ? state.lastRoll : null

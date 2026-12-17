@@ -1226,3 +1226,131 @@ describe('on-hit statuses', () => {
     expect(unit(s, WOLFFE).statuses.slow).toBe(1)
   })
 })
+
+describe('multi-target, Counter, Usage and Exhaust', () => {
+  const BLAZE = 'B-blaze-1'
+  const six = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0.99)) })
+  const miss = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0)) })
+  const withUpgrade = (s: MatchState, id: string, upgrade: string) => patchUnit(s, id, { upgradeIds: [upgrade] })
+
+  it('Timber! rolls once against every enemy in range; the attacker picks who is Stunned', () => {
+    let s = placeAt(playing(), [WOLFFE, 0, 1], [BLAZE, 2, 1])
+    s = ok(s, { type: 'useAbility', unitId: JACK, abilityId: 'timber' }, six(3))
+    expect(s.lastRoll?.targets?.map((t) => t.unitId).sort()).toEqual([BLAZE, WOLFFE].sort())
+    expect(s.lastRoll?.pending).toBe(true)
+    const noChoice = apply(s, { type: 'resolveRoll' })
+    expect(noChoice.ok).toBe(false)
+    expect(noChoice.error).toMatch(/stunned/i)
+    s = ok(s, { type: 'resolveRoll', chosenUnitId: BLAZE })
+    expect(unit(s, BLAZE).statuses.stunned).toBe(1)
+    expect(unit(s, WOLFFE).statuses.stunned).toBeUndefined()
+    expect(unit(s, WOLFFE).hp).toBeLessThan(unit(playing(), WOLFFE).hp)
+    expect(unit(s, BLAZE).hp).toBeLessThan(unit(playing(), BLAZE).hp)
+  })
+
+  it('Timber! with one enemy in range resolves without a choice; with none it is refused', () => {
+    expect(apply(playing(), { type: 'useAbility', unitId: JACK, abilityId: 'timber' }).ok).toBe(false)
+    let s = placeAt(playing(), [WOLFFE, 1, 1])
+    s = ok(s, { type: 'useAbility', unitId: JACK, abilityId: 'timber' }, six(3))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, WOLFFE).statuses.stunned).toBe(1)
+  })
+
+  it('Hammer Spin hits every unit in range, allies included, each against its own Defense', () => {
+    let s = withUpgrade(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, 'hammer-spin')
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'hammer-spin' }, six(3))
+    expect(s.lastRoll?.targets?.map((t) => t.unitId).sort()).toEqual([DIVINITY, JACK, WOLFFE].sort())
+    // Mountain Jack has Armor 1.
+    expect(s.lastRoll?.targets?.find((t) => t.unitId === JACK)).toMatchObject({ hits: 3, damage: 2 })
+  })
+
+  it('Scythe hits enemies only and a crit applies Bleed', () => {
+    let s = withUpgrade(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, 'scythe')
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'scythe' }, makeCtx({ rng: sequenceRng([0.99, 0, 0]) }))
+    expect(s.lastRoll?.targets?.map((t) => t.unitId)).toEqual([WOLFFE])
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, WOLFFE).statuses.bleed).toBe(1)
+  })
+
+  it('Burning Splash rolls a follow-up attack against units in range 1 of the target, and gains Heat', () => {
+    let s = withUpgrade(placeAt(playing(), [WOLFFE, 0, 3], [BLAZE, 1, 4]), EAGLE, 'burning-splash')
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'burning-splash', targetUnitId: WOLFFE }, six(3))
+    expect(unit(s, EAGLE).statuses.heat).toBe(1)
+    s = ok(s, { type: 'resolveRoll' }, six(3))
+    expect(s.lastRoll).toMatchObject({ followUp: 'splash', pending: true, targetUnitId: BLAZE })
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, BLAZE).hp).toBeLessThan(unit(playing(), BLAZE).hp)
+    expect(s.lastRoll?.pending).toBe(false)
+  })
+
+  it('Counter: an attacked unit with COUNTER makes a free basic attack back', () => {
+    // Wolffe becomes Reaper (COUNTER; Basic Attack melee 1 die, range 0-2, +1 Bleed).
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), WOLFFE, { characterId: 'reaper' })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, miss(2))
+    const res = apply(s, { type: 'resolveRoll' }, six(1))
+    expect(res.ok).toBe(true)
+    s = res.state
+    expect(s.lastRoll).toMatchObject({ followUp: 'counter', unitId: WOLFFE, targetUnitId: EAGLE, pending: false })
+    expect(unit(s, EAGLE)).toMatchObject({ hp: 4, statuses: { bleed: 1 } })
+    expect(unit(s, WOLFFE).energy).toBe(unit(playing(), WOLFFE).energy) // free
+  })
+
+  it('a COUNTER upgrade grants Counter; Ka-Sheh Strikes does not trigger it', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), WOLFFE, { characterId: 'starlight-defender', upgradeIds: ['et-kwah-re'] })
+    s = patchUnit(s, EAGLE, { characterId: 'starlight-defender' })
+    let a = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'ka-sheh-strikes', targetUnitId: WOLFFE }, miss(4))
+    a = ok(a, { type: 'resolveRoll' })
+    expect(a.lastRoll?.followUp).toBeUndefined()
+    let b = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, miss(2))
+    b = ok(b, { type: 'resolveRoll' })
+    expect(b.lastRoll?.followUp).toBe('counter')
+  })
+
+  it('Counter attacks do not trigger Counter', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), WOLFFE, { characterId: 'reaper' })
+    s = patchUnit(s, EAGLE, { characterId: 'reaper' })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, miss(1))
+    s = ok(s, { type: 'resolveRoll' }, miss(1))
+    expect(s.log.filter((l) => /\(Counter\)/.test(l.text))).toHaveLength(1)
+  })
+
+  it('the COUNTER reminder on a card is not an action', () => {
+    const s = patchUnit(playing(), EAGLE, { characterId: 'reaper' })
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'counter' }).ok).toBe(false)
+  })
+
+  it('Usage: 1 abilities can be used once per game', () => {
+    let s = withUpgrade(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, 'poison')
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'poison', targetUnitId: WOLFFE }, six(3))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, WOLFFE).statuses).toMatchObject({ stunned: 1, bleed: 1 })
+    expect(unit(s, EAGLE).usesSpent).toEqual({ poison: 1 })
+    const again = apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'poison', targetUnitId: WOLFFE })
+    expect(again.ok).toBe(false)
+    expect(again.error).toMatch(/no uses left/)
+    const { state } = finishRound(s)
+    expect(unit(state, EAGLE).usesSpent).toEqual({ poison: 1 })
+  })
+
+  it('Exhaust abilities refresh in the Recovery Phase; self effects apply', () => {
+    let s = patchUnit(withUpgrade(playing(), EAGLE, 'revitalize'), EAGLE, { hp: 3 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'revitalize' })
+    expect(unit(s, EAGLE)).toMatchObject({ hp: 4, exhausted: ['revitalize'] })
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'revitalize' }).error).toMatch(/exhausted/)
+    const { state } = finishRound(s)
+    expect(unit(state, EAGLE).exhausted).toEqual([])
+  })
+
+  it('Reckless grants Energy usable for movement this activation', () => {
+    let s = withUpgrade(playing(), EAGLE, 'reckless')
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'reckless' })
+    expect(unit(s, EAGLE)).toMatchObject({ energy: 8, statuses: { bleed: 1 } })
+    expect(reachableFor(s, EAGLE).has('0,11')).toBe(true) // 3 free + 8 EN
+  })
+
+  it('Heat Up gives Blaze 3 Heat', () => {
+    let s = ok(playing(), { type: 'endActivation', unitId: EAGLE })
+    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'heat-up' })
+    expect(unit(s, BLAZE).statuses.heat).toBe(3)
+  })
+})
