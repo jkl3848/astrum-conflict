@@ -36,6 +36,12 @@ export const abilitySchema = z.object({
     .optional(),
   noCounter: z.boolean().optional(),
   passive: z.boolean().optional(),
+  corruptOnDown: z.boolean().optional(),
+  consume: z
+    .object({ kind: z.enum(['corrupted', 'downed']), range: z.number().int().min(0).optional() })
+    .optional(),
+  blast: z.object({ range: z.number().int().min(0) }).optional(),
+  createTerrain: z.object({ kind: z.enum(['ice-wall']), breakable: z.number().int().min(1) }).optional(),
 })
 
 export const characterSchema = z.object({

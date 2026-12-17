@@ -122,6 +122,7 @@
       },
       {
         "id": "frozen-barrier",
+        "createTerrain": { "kind": "ice-wall", "breakable": 4 },
         "name": "FROZEN BARRIER",
         "kind": "special",
         "dice": 0,
@@ -250,6 +251,7 @@
     "abilities": [
       {
         "id": "basic-attack",
+        "corruptOnDown": true,
         "name": "BASIC ATTACK",
         "kind": "ranged",
         "dice": 0,
@@ -260,9 +262,12 @@
       },
       {
         "id": "failed-subject",
+        "consume": { "kind": "corrupted" },
+        "blast": { "range": 2 },
         "name": "FAILED SUBJECT",
         "kind": "special",
-        "dice": 0,
+        "dice": 1,
+      "modifier": 2,
         "energy": 3,
         "range": { "min": 0, "max": 0 },
         "text": "REMOVE 1 CORRUPTED UNIT FROM THE BOARD. DEAL 1 +2 TO ALL UNITS IN RANGE 2 OF THAT UNIT."

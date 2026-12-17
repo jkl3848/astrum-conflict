@@ -1,7 +1,7 @@
 import { allStatuses, gameConstants, getCharacter, getEpic } from '../content/bundle.js'
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
 import { applyBleedDamage, refreshPhase } from '../engine/recovery.js'
-import type { Ability, Faction, StatusId, TeamList, UnitState } from '../types.js'
+import type { Ability, Faction, Pos, StatusId, TeamList, UnitState } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
   cellKey,
@@ -13,11 +13,14 @@ import {
   placementError,
   terrainPlacementError,
   zoneAt,
+  BREAKABLE_DEFENSE,
   TERRAIN_HEIGHT,
+  type TerrainPiece,
   TERRAIN_PER_PLAYER,
   type SeatId,
 } from './board.js'
 import {
+  CORRUPTED_ID,
   abilityNeedsTarget,
   abilitySpentReason,
   freeMovementFor,
@@ -31,12 +34,17 @@ import {
   canPlayEpicNow,
   canStart,
   chooseCandidates,
+  corruptedCount,
+  createTerrainError,
+  effectiveDefense,
+  terrainName,
+  terrainTargetingError,
   findUnit,
   hasReadyUnit,
   reachableFor,
   targetingError,
 } from './selectors.js'
-import { epicDeckForList, placeList, sampleLists, unitEliminationPoints } from './setup.js'
+import { epicDeckForList, makeUnit, placeList, sampleLists, unitEliminationPoints } from './setup.js'
 import {
   BOMB_THREAT,
   SPECIAL_TARGET,
@@ -246,7 +254,10 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
     case 'moveUnit':
       return moveUnit(tx, action.unitId, action.x, action.y)
     case 'useAbility':
-      return useAbility(tx, action.unitId, action.abilityId, action.targetUnitId ?? null)
+      return useAbility(tx, action.unitId, action.abilityId, action.targetUnitId ?? null, {
+        terrainId: action.targetTerrainId ?? null,
+        square: action.targetSquare ?? null,
+      })
     case 'rerollDice':
       return rerollDice(tx, action.indices)
     case 'resolveRoll':
@@ -696,12 +707,18 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   tx.events.push({ type: 'unitMoved', unitId: u.id, x: sx, y: sy, freeUsed, energyUsed })
 }
 
-function useAbility(tx: Tx, unitId: string, abilityId: string, targetUnitId: string | null): HandlerResult {
+function useAbility(
+  tx: Tx,
+  unitId: string,
+  abilityId: string,
+  targetUnitId: string | null,
+  extra: { terrainId: string | null; square: { x: number; y: number } | null },
+): HandlerResult {
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
   const ability = unitAbilities(u).find((a) => a.id === abilityId)
   if (!ability) return `Unit has no ability ${abilityId}.`
-  return resolveAbility(tx, u, ability, targetUnitId)
+  return resolveAbility(tx, u, ability, targetUnitId, extra)
 }
 
 function rollAttack(tx: Tx, unitId: string, dice: number, modifier: number): HandlerResult {
@@ -758,7 +775,7 @@ function scoreRoll(roll: DiceRollView): void {
  * always spends it, as it can only help the defender).
  */
 function declareTarget(tx: Tx, target: UnitState): RollTarget {
-  let defense = target.defense
+  let defense = effectiveDefense(tx.s, target)
   if (target.statuses.shield) {
     delete target.statuses.shield
     defense += 1
@@ -793,7 +810,11 @@ function resolveAbility(
   u: UnitState,
   ability: Ability,
   targetUnitId: string | null,
-  opts: { untargeted?: boolean } = {},
+  opts: {
+    untargeted?: boolean
+    terrainId?: string | null
+    square?: { x: number; y: number } | null
+  } = {},
 ): HandlerResult {
   const s = tx.s
   if (!canActWith(s, u)) {
@@ -814,7 +835,38 @@ function resolveAbility(
     return 'Not enough energy.'
   }
   let targets: UnitState[] = []
-  if (!opts.untargeted && ability.area && ability.dice > 0) {
+  let terrainTarget: TerrainPiece | null = null
+  let consumed: UnitState | null = null
+  if (!opts.untargeted && ability.createTerrain) {
+    const sq = opts.square
+    const reason = sq ? createTerrainError(s, u, ability, sq.x, sq.y) : `Choose a square for ${ability.name}.`
+    if (reason) {
+      log(tx, reason)
+      return reason
+    }
+  } else if (!opts.untargeted && opts.terrainId) {
+    terrainTarget = (s.terrain ?? []).find((t) => t.id === opts.terrainId) ?? null
+    const reason = terrainTargetingError(s, u, ability, terrainTarget)
+    if (reason) {
+      log(tx, reason)
+      return reason
+    }
+  } else if (!opts.untargeted && ability.consume) {
+    consumed = findUnit(s, targetUnitId)
+    const reason = consumed ? targetingError(s, u, ability, consumed) : `Choose a target for ${ability.name}.`
+    if (reason) {
+      log(tx, reason)
+      return reason
+    }
+    if (ability.consume.kind === 'downed') {
+      const { onBoard, max } = corruptedCount(s, u.seat)
+      if (onBoard >= max) {
+        const msg = `All ${max} Corrupted units are already on the board.`
+        log(tx, msg)
+        return msg
+      }
+    }
+  } else if (!opts.untargeted && ability.area && ability.dice > 0) {
     targets = areaTargets(s, u, ability)
     if (!targets.length) {
       const msg = `No ${ability.area === 'enemies' ? 'enemy units' : 'units'} in range of ${ability.name}.`
@@ -842,6 +894,17 @@ function resolveAbility(
     delete u.statuses.stealth
     log(tx, `${charName(u)} attacks and loses Stealth.`)
   }
+  if (consumed) {
+    const at = { ...consumed.pos }
+    removeFromBoard(tx, consumed, `${charName(u)} uses ${ability.name}: ${charName(consumed)} is removed from the board.`)
+    if (ability.consume!.kind === 'downed') spawnCorrupted(tx, u.seat, at)
+    if (ability.blast) {
+      targets = s.units.filter(
+        (o) => !o.downed && !o.statuses.stealth && rangeBetween(at, o.pos) <= ability.blast!.range,
+      )
+    }
+  }
+  if (ability.createTerrain && opts.square) createTerrain(tx, u, ability, opts.square)
   if (!opts.untargeted) applySelfEffects(tx, u, ability)
   const modifier = ability.modifier ?? 0
   const formula = diceFormula(ability.dice, modifier)
@@ -853,9 +916,9 @@ function resolveAbility(
     kind: ability.kind,
     unitId: u.id,
     abilityId: ability.id,
-    targetUnitId: targets.length === 1 ? targets[0].id : null,
+    targetUnitId: terrainTarget ? null : targets.length === 1 ? targets[0].id : null,
   }
-  if (ability.dice <= 0) {
+  if (ability.dice <= 0 || (ability.blast && !targets.length)) {
     s.lastRoll = { ...base, faces: [], modified: [], hits: 0, damage: 0, crits: [] }
     log(tx, `${charName(u)} used ${ability.name} (−${ability.energy} EN).`)
     tx.events.push({ type: 'diceRolled', unitId: u.id, roll: s.lastRoll })
@@ -863,13 +926,17 @@ function resolveAbility(
   }
   const faces = rollD6(ability.dice, tx.ctx.rng)
   const roll: DiceRollView = { ...base, faces, modified: [], hits: 0, damage: 0, crits: [] }
-  if (isAttack) {
+  if (terrainTarget) {
+    roll.targets = [
+      { unitId: terrainTarget.id, terrain: true, defense: BREAKABLE_DEFENSE, armor: 0, hits: 0, damage: 0 },
+    ]
+  } else if (isAttack || ability.blast) {
     roll.targets = targets.map((t) => declareTarget(tx, t))
     if (!targets.length) roll.defense = 3
     if (ability.choose) roll.choose = { ...ability.choose }
   }
   scoreRoll(roll)
-  roll.pending = targets.length > 0
+  roll.pending = (roll.targets?.length ?? 0) > 0 || (roll.kind === 'heal' && targets.length > 0)
   roll.rerolls = 0
   s.lastRoll = roll
   logRoll(tx, roll, `(−${ability.energy} EN)`)
@@ -888,8 +955,9 @@ function logRoll(tx: Tx, roll: DiceRollView, suffix: string) {
       ' → ' +
       targets
         .map((t) => {
-          const tu = findUnit(tx.s, t.unitId)
-          return `${tu ? charName(tu) : t.unitId}: ${t.hits} hit${t.hits === 1 ? '' : 's'}${t.armor ? `, −${t.armor} armor` : ''} = ${t.damage} damage (Def ${t.defense})`
+          const tu = t.terrain ? null : findUnit(tx.s, t.unitId)
+          const piece = t.terrain ? (tx.s.terrain ?? []).find((p) => p.id === t.unitId) : null
+          return `${tu ? charName(tu) : piece ? terrainName(piece) : t.unitId}: ${t.hits} hit${t.hits === 1 ? '' : 's'}${t.armor ? `, −${t.armor} armor` : ''} = ${t.damage} damage (Def ${t.defense})`
         })
         .join('; ')
   }
@@ -976,6 +1044,10 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
   const crit = roll.crits.length > 0
   const struck: UnitState[] = []
   for (const t of roll.targets ?? []) {
+    if (t.terrain) {
+      damageTerrain(tx, t.unitId, t.damage)
+      continue
+    }
     const target = findUnit(s, t.unitId)
     if (!target || target.downed) continue
     const dealt = Math.min(target.hp, t.damage)
@@ -993,7 +1065,18 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
       if (crit) for (const g of ability?.onCrit ?? []) changeStatus(tx, target, g.status, g.count)
       if (roll.choose && chosen === target.id) changeStatus(tx, target, roll.choose.status, roll.choose.count)
     }
-    if (target.hp === 0) downUnit(tx, target)
+    if (target.hp === 0) {
+      const corruptible = ability?.corruptOnDown && !unitTraits(target).corrupted && source
+      downUnit(tx, target)
+      // Siphon: "If this attack downs a unit, remove it from the board. Place 1 Corrupted unit in its place."
+      if (corruptible && !target.removed) {
+        if (corruptedCount(s, source.seat).onBoard < corruptedCount(s, source.seat).max) {
+          const at = { ...target.pos }
+          removeFromBoard(tx, target, `${charName(target)} is removed from the board.`)
+          spawnCorrupted(tx, source.seat, at)
+        } else log(tx, 'No Corrupted units left to place.')
+      }
+    }
     struck.push(target)
   }
   if (checkWipeout(tx)) return
@@ -1269,7 +1352,8 @@ function checkWipeout(tx: Tx): boolean {
   const s = tx.s
   if (s.status !== 'playing') return s.status === 'finished'
   const wiped = (seat: SeatId) => {
-    const team = s.units.filter((u) => u.seat === seat)
+    // Corrupted units do not keep a team in the game.
+    const team = s.units.filter((u) => u.seat === seat && !unitTraits(u).corrupted)
     return team.length > 0 && team.every((u) => u.downed)
   }
   const a = wiped('A')
@@ -1391,6 +1475,7 @@ function adjustStat(tx: Tx, unitId: string, stat: 'hp' | 'energy', delta: number
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
   if (stat === 'hp') {
+    if (u.removed) return 'That unit is no longer on the board.'
     const wasDown = u.downed
     u.hp = Math.max(0, Math.min(u.maxHp, u.hp + delta))
     if (u.hp > 0 && wasDown) {
@@ -1504,6 +1589,12 @@ function releaseObjectives(tx: Tx, u: UnitState) {
  * (06-winning), and its controller draws an Epic Card (05-epic-cards).
  */
 function downUnit(tx: Tx, u: UnitState) {
+  if (unitTraits(u).corrupted) {
+    // Corrupted: "When this unit reaches 0 HP, it is removed from the board, not Downed."
+    u.hp = 0
+    removeFromBoard(tx, u, `${charName(u)} is destroyed and removed from the board.`)
+    return
+  }
   u.hp = 0
   u.downed = true
   const other = otherSeat(u.seat)
@@ -1519,4 +1610,83 @@ function downUnit(tx: Tx, u: UnitState) {
   }
   releaseObjectives(tx, u)
   drawEpic(tx, u.seat)
+}
+
+/**
+ * Take a unit off the board. It counts as Downed (no activation, no targeting) but leaves no
+ * token, scores no points and draws no Epic; objective tokens it carries are dropped.
+ */
+function removeFromBoard(tx: Tx, u: UnitState, message: string) {
+  u.downed = true
+  u.removed = true
+  u.activated = true
+  log(tx, message)
+  releaseObjectives(tx, u)
+  tx.events.push({ type: 'unitRemoved', unitId: u.id })
+}
+
+/** Place a Corrupted unit for `seat` on `at`. It activates from the next round. */
+function spawnCorrupted(tx: Tx, seat: SeatId, at: Pos) {
+  const s = tx.s
+  const { onBoard, max } = corruptedCount(s, seat)
+  if (onBoard >= max) {
+    log(tx, 'No Corrupted units left to place.')
+    return
+  }
+  const n = s.units.filter((o) => o.seat === seat && unitTraits(o).corrupted).length
+  const unit = makeUnit(`${seat}-corrupted-${n}`, seat, CORRUPTED_ID, at.x, at.y)
+  unit.pos = { ...at }
+  unit.activated = true
+  s.units.push(unit)
+  log(tx, `A Corrupted unit rises at ${at.x},${at.y}.`)
+  tx.events.push({ type: 'unitSpawned', unitId: unit.id })
+}
+
+/** Frozen Barrier: create an Ice Wall, destroying any Ice Walls already on the field. */
+function createTerrain(tx: Tx, u: UnitState, ability: Ability, sq: { x: number; y: number }) {
+  const s = tx.s
+  const spec = ability.createTerrain!
+  const before = s.terrain ?? []
+  const old = before.filter((t) => t.kind === spec.kind)
+  for (const t of old) dropFliersOff(s, t)
+  const n = (s.terrainCreated ?? 0) + 1
+  s.terrainCreated = n
+  const piece: TerrainPiece = {
+    id: `${spec.kind}-${n}`,
+    x: sq.x,
+    y: sq.y,
+    height: TERRAIN_HEIGHT,
+    owner: u.seat,
+    kind: spec.kind,
+    breakable: spec.breakable,
+    maxBreakable: spec.breakable,
+  }
+  s.terrain = [...before.filter((t) => t.kind !== spec.kind), piece]
+  const name = terrainName(piece)
+  log(tx, `${charName(u)} creates an ${name} at ${sq.x},${sq.y}${old.length ? ` (the old ${name} shatters)` : ''}.`)
+  tx.events.push({ type: 'terrainCreated', terrainId: piece.id, x: sq.x, y: sq.y })
+}
+
+/** Apply attack damage to a Breakable terrain piece; destroy it at 0. */
+function damageTerrain(tx: Tx, terrainId: string, damage: number) {
+  const s = tx.s
+  const piece = (s.terrain ?? []).find((t) => t.id === terrainId)
+  if (!piece || piece.breakable === undefined) return
+  piece.breakable = Math.max(0, piece.breakable - damage)
+  const name = terrainName(piece)
+  tx.events.push({ type: 'terrainDamaged', terrainId, damage, remaining: piece.breakable })
+  if (piece.breakable > 0) {
+    log(tx, `The ${name} takes ${damage} damage (${piece.breakable}/${piece.maxBreakable} left).`)
+    return
+  }
+  dropFliersOff(s, piece)
+  s.terrain = (s.terrain ?? []).filter((t) => t.id !== terrainId)
+  log(tx, `The ${name} is destroyed.`)
+}
+
+/** Units standing on top of a terrain piece that goes away drop to the ground. */
+function dropFliersOff(s: MatchState, piece: TerrainPiece) {
+  for (const o of s.units) {
+    if (!o.removed && o.pos.x === piece.x && o.pos.y === piece.y) o.pos = { ...o.pos, elev: 0 }
+  }
 }

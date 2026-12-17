@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gameConstants } from '../content/bundle.js'
+import { gameConstants, getCharacter } from '../content/bundle.js'
 import type { MatchAction } from './actions.js'
 import { applyAction, type ApplyResult, type MatchContext } from './reducer.js'
 import {
@@ -1352,5 +1352,156 @@ describe('multi-target, Counter, Usage and Exhaust', () => {
     let s = ok(playing(), { type: 'endActivation', unitId: EAGLE })
     s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'heat-up' })
     expect(unit(s, BLAZE).statuses.heat).toBe(3)
+  })
+})
+
+describe('Breakable terrain, Ice Wall and Corrupted units', () => {
+  const BLAZE = 'B-blaze-1'
+  const six = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0.99)) })
+  const miss = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0)) })
+  const glaciera = () => patchUnit(playing(), EAGLE, { characterId: 'glaciera', energy: 6 })
+  const siphon = (s = playing()) => patchUnit(s, EAGLE, { characterId: 'siphon', energy: 7, defense: 3 })
+  const corrupted = (s: MatchState) => s.units.filter((u) => u.characterId === 'corrupted' && !u.removed)
+  /** Siphon's printed Basic Attack has 0 dice; give it dice for the duration of `fn`. */
+  function withSiphonDice<T>(dice: number, fn: () => T): T {
+    const ab = getCharacter('siphon')!.abilities[0]
+    const before = ab.dice
+    ab.dice = dice
+    try {
+      return fn()
+    } finally {
+      ab.dice = before
+    }
+  }
+  const barrier = (s: MatchState, x: number, y: number) =>
+    apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x, y } })
+
+  it('Frozen Barrier creates a Breakable 4 Ice Wall on an empty square in range', () => {
+    const s = ok(glaciera(), { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x: 3, y: 0 } })
+    expect(s.terrain).toEqual([expect.objectContaining({ x: 3, y: 0, kind: 'ice-wall', breakable: 4, owner: 'A' })])
+    expect(barrier(glaciera(), 6, 0).error).toMatch(/out of range/)
+    expect(barrier(glaciera(), 1, 0).error).toMatch(/unit is on that square/)
+    expect(apply(glaciera(), { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier' }).ok).toBe(false)
+  })
+
+  it('a new Ice Wall destroys the old one', () => {
+    let s = ok(glaciera(), { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x: 3, y: 0 } })
+    s = patchUnit(s, EAGLE, { energy: 6 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x: 0, y: 3 } })
+    expect(s.terrain?.map((t) => [t.x, t.y])).toEqual([[0, 3]])
+  })
+
+  it('an Ice Wall blocks Line of Sight until attacks break it (Defense 4)', () => {
+    let s = ok(glaciera(), { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x: 0, y: 2 } })
+    s = placeAt(ok(s, { type: 'endActivation', unitId: EAGLE }), [WOLFFE, 0, 4])
+    s = ok(s, { type: 'endActivation', unitId: 'B-wolffe-0' })
+    s = patchUnit(s, JACK, { pos: { x: 0, y: 1, elev: 0 } })
+    expect(apply(s, { type: 'useAbility', unitId: JACK, abilityId: 'basic-attack', targetUnitId: WOLFFE }).ok).toBe(false)
+    const wallId = s.terrain![0].id
+    expect(apply(s, { type: 'useAbility', unitId: JACK, abilityId: 'timber', targetTerrainId: wallId }).error).toMatch(/cannot target terrain/)
+    s = { ...s, terrain: s.terrain!.map((t) => ({ ...t, breakable: 1 })) }
+    s = ok(s, { type: 'useAbility', unitId: JACK, abilityId: 'basic-attack', targetTerrainId: wallId }, six(1))
+    expect(s.lastRoll?.targets).toEqual([expect.objectContaining({ unitId: wallId, terrain: true, defense: 4 })])
+    s = ok(s, { type: 'resolveRoll' })
+    expect(s.terrain).toEqual([])
+  })
+
+  it('a partly broken Ice Wall keeps its remaining Breakable value', () => {
+    let s = ok(glaciera(), { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x: 0, y: 2 } })
+    s = patchUnit(s, EAGLE, { energy: 6, characterId: 'eagle' })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetTerrainId: s.terrain![0].id }, six(2))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(s.terrain![0].breakable).toBe(4 - s.lastRoll!.targets![0].damage)
+    expect(s.terrain![0].breakable).toBeGreaterThan(0)
+  })
+
+  it("Siphon's attack replaces a unit it Downs with a Corrupted unit", () => {
+    withSiphonDice(3, () => {
+      let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+      s = patchUnit(s, WOLFFE, { hp: 1 })
+      s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, six(3))
+      s = ok(s, { type: 'resolveRoll' })
+      expect(unit(s, WOLFFE)).toMatchObject({ downed: true, removed: true })
+      expect(s.scores.A).toBeGreaterThan(0)
+      const [c] = corrupted(s)
+      expect(c).toMatchObject({ seat: 'A', pos: { x: 0, y: 2 }, hp: 2, activated: true })
+    })
+  })
+
+  it('a Corrupted unit at 0 HP is removed, scoring no points and drawing no Epic', () => {
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['corruption'] })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    const c = corrupted(s)[0]
+    s = ok(s, { type: 'endActivation', unitId: EAGLE })
+    s = patchUnit(placeAt(s, [BLAZE, 1, 2]), c.id, { hp: 1 })
+    const handBefore = s.epics.A.hand.length
+    const scoreBefore = s.scores.B
+    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'basic-attack', targetUnitId: c.id }, six(2))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, c.id)).toMatchObject({ removed: true, hp: 0 })
+    expect(s.scores.B).toBe(scoreBefore)
+    expect(s.epics.A.hand.length).toBe(handBefore)
+  })
+
+  it('Corruption removes a Downed unit in range 1 and puts a Corrupted unit there', () => {
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 3]))
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['corruption'] })
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE }).error).toMatch(/out of range/)
+    s = placeAt(s, [WOLFFE, 0, 2])
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: JACK }).error).toMatch(/Downed/)
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    expect(unit(s, WOLFFE).removed).toBe(true)
+    expect(corrupted(s).map((c) => c.pos)).toEqual([{ x: 0, y: 2, elev: 0 }])
+  })
+
+  it('Siphon gains +1 Defense for each of its Corrupted units in range 3', () => {
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['corruption'] })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    s = ok(s, { type: 'endActivation', unitId: EAGLE })
+    s = placeAt(s, [EAGLE, 3, 3], [BLAZE, 5, 3])
+    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'basic-attack', targetUnitId: EAGLE }, miss(2))
+    expect(s.lastRoll?.defense).toBe(4)
+  })
+
+  it('Failed Subject removes a Corrupted unit and rolls 1d6+2 against every unit in range 2 of it', () => {
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['corruption'], energy: 20 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    const c = corrupted(s)[0]
+    s = placeAt(s, [BLAZE, 2, 3], [EAGLE, 9, 9])
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'failed-subject', targetUnitId: c.id }, six(1))
+    expect(unit(s, c.id).removed).toBe(true)
+    const hit = s.lastRoll!.targets!.map((t) => t.unitId).sort()
+    expect(hit).toEqual([BLAZE, DIVINITY, JACK].sort())
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, BLAZE).hp).toBeLessThan(unit(playing(), BLAZE).hp)
+  })
+
+  it('Consume removes a Corrupted unit in range 2 and heals Siphon 3', () => {
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['corruption', 'consume'], energy: 20, hp: 1 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    const c = corrupted(s)[0]
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'consume', targetUnitId: c.id })
+    expect(unit(s, c.id).removed).toBe(true)
+    expect(unit(s, EAGLE).hp).toBe(4)
+  })
+
+  it('Corrupted units do not keep a team in the game', () => {
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['corruption'] })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    for (const u of s.units) if (u.seat === 'A' && u.id !== JACK && u.characterId !== 'corrupted') s = patchUnit(s, u.id, { hp: 0, downed: true })
+    s = ok(s, { type: 'adjustStat', unitId: JACK, stat: 'hp', delta: -99 })
+    expect(s.status).toBe('finished')
+    expect(s.winner).toBe('B')
   })
 })

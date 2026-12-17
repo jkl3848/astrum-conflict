@@ -14,7 +14,11 @@ export interface UnitTraits {
   immune: StatusId[]
   /** Counter — after being attacked, makes a basic attack against the attacker. */
   counter: boolean
+  /** A Corrupted unit: removed from the board at 0 HP rather than Downed. */
+  corrupted: boolean
 }
+
+export const CORRUPTED_ID = 'corrupted'
 
 export function upgradesOf(u: Pick<UnitState, 'upgradeIds'>): Upgrade[] {
   return u.upgradeIds.map((id) => getUpgrade(id)).filter((up): up is Upgrade => Boolean(up))
@@ -35,7 +39,7 @@ const STATUS_IDS = new Set<string>(allStatuses.map((s) => s.id))
  */
 export function unitTraits(u: Pick<UnitState, 'characterId' | 'upgradeIds'>): UnitTraits {
   const c = getCharacter(u.characterId)
-  if (!c) return { keywords: [], flight: false, armor: 0, immune: [], counter: false }
+  if (!c) return { keywords: [], flight: false, armor: 0, immune: [], counter: false, corrupted: false }
   const stats = deriveUnitStats(c, upgradesOf(u))
   const sentences = (c.passive ?? '').split('.').map((t) => t.trim())
   const keywords = [...stats.keywords, ...sentences]
@@ -56,7 +60,14 @@ export function unitTraits(u: Pick<UnitState, 'characterId' | 'upgradeIds'>): Un
   }
   // Reaper prints COUNTER as a passive ability rather than a keyword.
   const counter = keywords.includes('COUNTER') || stats.abilities.some((a) => a.id === 'counter' && a.passive)
-  return { keywords, flight: keywords.includes('FLIGHT'), armor, immune, counter }
+  return {
+    keywords,
+    flight: keywords.includes('FLIGHT'),
+    armor,
+    immune,
+    counter,
+    corrupted: u.characterId === CORRUPTED_ID,
+  }
 }
 
 /** "+X MOVEMENT" sentences, optionally "... WHILE THIS UNIT HAS <STATUS>". */
@@ -97,10 +108,26 @@ export function rangeBetween(a: Pos, b: Pos): number {
 /** Attack and heal abilities that roll dice resolve against a declared target (area attacks pick their own). */
 export function abilityNeedsTarget(ability: Ability): boolean {
   return (
-    ability.dice > 0 &&
-    !ability.area &&
-    (ability.kind === 'melee' || ability.kind === 'ranged' || ability.kind === 'heal')
+    Boolean(ability.consume) ||
+    (ability.dice > 0 &&
+      !ability.area &&
+      (ability.kind === 'melee' || ability.kind === 'ranged' || ability.kind === 'heal'))
   )
+}
+
+/** Single-target attacks can also target Breakable terrain (an Ice Wall). */
+export function canTargetTerrain(ability: Ability): boolean {
+  return ability.dice > 0 && !ability.area && !ability.consume && (ability.kind === 'melee' || ability.kind === 'ranged')
+}
+
+/**
+ * Passive "+N DEFENSE FOR EVERY CORRUPTED UNIT IN RANGE R" (Siphon): returns {per, range}, or
+ * null if the unit has no such passive.
+ */
+export function corruptedDefenseAura(unit: Pick<UnitState, 'characterId'>): { per: number; range: number } | null {
+  const text = getCharacter(unit.characterId)?.passive ?? ''
+  const m = /\+(\d+) DEFENSE FOR EVERY CORRUPTED UNIT IN RANGE (\d+)/i.exec(text)
+  return m ? { per: Number(m[1]), range: Number(m[2]) } : null
 }
 
 /** Why a unit cannot use `ability` again yet (Exhaust / Usage:X), or null. */

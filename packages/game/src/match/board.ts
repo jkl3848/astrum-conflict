@@ -1,6 +1,6 @@
 import { gameConstants } from '../content/bundle.js'
 import { wallKey } from '../engine/distance.js'
-import type { Pos } from '../types.js'
+import type { Pos, TerrainKind } from '../types.js'
 
 /** Board size in squares (square board, MAP_SIZE x MAP_SIZE). */
 export const MAP_SIZE = gameConstants.mapSize
@@ -29,9 +29,17 @@ export interface TerrainPiece {
   x: number
   y: number
   height: number
-  /** Seat that placed it during setup. */
+  /** Seat that placed it during setup (or whose ability created it). */
   owner?: SeatId | null
+  /** Created by an ability (e.g. Glaciera's Ice Wall) rather than placed during setup. */
+  kind?: TerrainKind
+  /** Breakable:X — damage left before it is destroyed (15-keywords). Absent: unbreakable. */
+  breakable?: number
+  maxBreakable?: number
 }
+
+/** Breakable objects have Defense 4 (15-keywords). */
+export const BREAKABLE_DEFENSE = 4
 
 export interface BoardBuilding {
   id: string

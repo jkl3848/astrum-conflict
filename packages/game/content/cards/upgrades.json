@@ -69,7 +69,9 @@
     "slot": "trait",
     "restrictions": { "characters": ["siphon"] },
     "text": "REMOVE A CORRUPTED UNIT IN RANGE 2, THEN HEAL SELF FOR 3",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "consume", "name": "CONSUME", "kind": "special", "dice": 0, "energy": 2, "range": { "min": 0, "max": 2 }, "text": "REMOVE A CORRUPTED UNIT IN RANGE 2, THEN HEAL SELF FOR 3", "consume": { "kind": "corrupted", "range": 2 }, "self": { "heal": 3 } } }
+    ],
     "attackLine": { "dice": 2, "kind": "special" }
   },
   {
@@ -79,7 +81,9 @@
     "slot": "trait",
     "restrictions": { "characters": ["siphon"] },
     "text": "REMOVE A DOWNED UNIT IN RANGE 1. ADD 1 CORRUPTED UNIT IN ITS PLACE.",
-    "effects": [{ "type": "text" }],
+    "effects": [
+      { "type": "grantAbility", "ability": { "id": "corruption", "name": "CORRUPTION", "kind": "special", "dice": 0, "energy": 5, "range": { "min": 0, "max": 1 }, "text": "REMOVE A DOWNED UNIT IN RANGE 1. ADD 1 CORRUPTED UNIT IN ITS PLACE.", "consume": { "kind": "downed", "range": 1 } } }
+    ],
     "attackLine": { "dice": 5, "kind": "special" }
   },
   {

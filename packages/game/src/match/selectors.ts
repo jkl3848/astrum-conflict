@@ -1,8 +1,17 @@
 import { gameConstants, getCharacter } from '../content/bundle.js'
 import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/distance.js'
 import type { Ability, UnitState } from '../types.js'
-import { buildingWallKeys, cellKey, MAP_SIZE, type SeatId } from './board.js'
-import { abilityNeedsTarget, formatRange, freeMovementFor, rangeBetween, unitAbilities, unitTraits } from './rules.js'
+import { buildingAt, buildingWallKeys, cellKey, MAP_SIZE, type SeatId, type TerrainPiece } from './board.js'
+import {
+  abilityNeedsTarget,
+  canTargetTerrain,
+  corruptedDefenseAura,
+  formatRange,
+  freeMovementFor,
+  rangeBetween,
+  unitAbilities,
+  unitTraits,
+} from './rules.js'
 import type { DiceRollView, MatchState } from './state.js'
 
 export interface ReachCell {
@@ -173,6 +182,7 @@ export function targetingError(
 ): string | null {
   if (!target) return 'Choose a target.'
   const name = getCharacter(target.characterId)?.name ?? target.characterId
+  if (ability.consume) return consumeError(attacker, ability, target)
   if (target.downed) return `${name} is Downed.`
   if (target.id === attacker.id) return 'A unit cannot target itself.'
   const isHeal = ability.kind === 'heal'
@@ -203,8 +213,111 @@ export function abilityTargets(state: MatchState, unitId: string | null | undefi
   const ability = unitAbilities(u).find((a) => a.id === abilityId)
   if (!ability || !abilityNeedsTarget(ability)) return []
   return state.units
-    .filter((t) => t.id !== u.id && !t.downed)
+    .filter((t) => t.id !== u.id && !t.removed && (ability.consume?.kind === 'downed' ? t.downed : !t.downed))
     .map((t) => ({ unitId: t.id, reason: targetingError(state, u, ability, t) }))
+}
+
+/** Why `target` cannot be removed by a consume ability (Failed Subject, Consume, Corruption). */
+function consumeError(u: UnitState, ability: Ability, target: UnitState): string | null {
+  const consume = ability.consume!
+  const name = getCharacter(target.characterId)?.name ?? target.characterId
+  if (target.removed) return `${name} is not on the board.`
+  if (consume.kind === 'corrupted') {
+    if (!unitTraits(target).corrupted || target.seat !== u.seat || target.downed) {
+      return `${ability.name} needs one of your Corrupted units.`
+    }
+  } else if (!target.downed) return `${ability.name} needs a Downed unit.`
+  if (consume.range !== undefined && rangeBetween(u.pos, target.pos) > consume.range) {
+    return `${name} is out of range (${ability.name} reaches range ${consume.range}).`
+  }
+  return null
+}
+
+/**
+ * Defense against an attack right now: printed Defense plus Siphon's "+1 Defense for every
+ * Corrupted unit in Range 3" passive.
+ */
+export function effectiveDefense(state: MatchState, u: UnitState): number {
+  const aura = corruptedDefenseAura(u)
+  if (!aura) return u.defense
+  const near = state.units.filter(
+    (o) => o.seat === u.seat && !o.downed && unitTraits(o).corrupted && rangeBetween(u.pos, o.pos) <= aura.range,
+  ).length
+  return u.defense + near * aura.per
+}
+
+/** Corrupted units of `seat` on the board, and how many the Corrupted card allows (its copies). */
+export function corruptedCount(state: MatchState, seat: SeatId): { onBoard: number; max: number } {
+  return {
+    onBoard: state.units.filter((o) => o.seat === seat && !o.downed && unitTraits(o).corrupted).length,
+    max: getCharacter('corrupted')?.copies ?? 3,
+  }
+}
+
+/** Why `attacker` cannot attack terrain piece `piece` with `ability`, or null. */
+export function terrainTargetingError(
+  state: MatchState,
+  attacker: UnitState,
+  ability: Ability,
+  piece: TerrainPiece | null | undefined,
+): string | null {
+  if (!piece) return 'Choose a target.'
+  if (!canTargetTerrain(ability)) return `${ability.name} cannot target terrain.`
+  if (piece.breakable === undefined) return 'Only Breakable terrain can be attacked.'
+  const range = rangeBetween(attacker.pos, { x: piece.x, y: piece.y })
+  if (range < ability.range.min || range > ability.range.max) {
+    return `The ${terrainName(piece)} is out of range (range ${range}; ${ability.name} reaches ${formatRange(ability)}).`
+  }
+  if (!hasLineOfSight(attacker.pos, { x: piece.x, y: piece.y, elev: 0 }, blockersFor(state, attacker))) {
+    return `No line of sight to the ${terrainName(piece)}.`
+  }
+  return null
+}
+
+export function terrainName(piece: Pick<TerrainPiece, 'kind'>): string {
+  return piece.kind === 'ice-wall' ? 'Ice Wall' : 'terrain'
+}
+
+/** Breakable terrain pieces `unitId` could attack with `abilityId`, with the reason if not. */
+export function terrainTargets(state: MatchState, unitId: string | null | undefined, abilityId: string): TargetOption[] {
+  const u = findUnit(state, unitId)
+  if (!u) return []
+  const ability = unitAbilities(u).find((a) => a.id === abilityId)
+  if (!ability || !canTargetTerrain(ability)) return []
+  return (state.terrain ?? [])
+    .filter((t) => t.breakable !== undefined)
+    .map((t) => ({ unitId: t.id, reason: terrainTargetingError(state, u, ability, t) }))
+}
+
+/** Why an ability that creates terrain cannot put it on (x, y), or null. */
+export function createTerrainError(state: MatchState, u: UnitState, ability: Ability, x: number, y: number): string | null {
+  if (!ability.createTerrain) return `${ability.name} does not create terrain.`
+  if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) return 'That square is off the board.'
+  const range = rangeBetween(u.pos, { x, y })
+  if (range < ability.range.min || range > ability.range.max) {
+    return `That square is out of range (range ${range}; ${ability.name} reaches ${formatRange(ability)}).`
+  }
+  if (buildingAt(state.buildings, x, y)) return 'Terrain cannot be placed inside a Building.'
+  // Creating a new Ice Wall destroys the old ones, so their squares are free.
+  if ((state.terrain ?? []).some((t) => t.x === x && t.y === y && t.kind !== ability.createTerrain!.kind)) {
+    return 'There is already terrain there.'
+  }
+  if (state.units.some((o) => !o.removed && o.pos.x === x && o.pos.y === y)) return 'A unit is on that square.'
+  return null
+}
+
+/** Squares an ability that creates terrain could use now (for highlighting). */
+export function createTerrainSquares(state: MatchState, unitId: string | null | undefined, abilityId: string): string[] {
+  const u = findUnit(state, unitId)
+  const ability = u ? unitAbilities(u).find((a) => a.id === abilityId) : null
+  if (!u || !ability?.createTerrain) return []
+  const out: string[] = []
+  for (let x = 0; x < MAP_SIZE; x++) {
+    for (let y = 0; y < MAP_SIZE; y++) {
+      if (!createTerrainError(state, u, ability, x, y)) out.push(cellKey(x, y))
+    }
+  }
+  return out
 }
 
 /** Units an area ability would hit from where `unit` stands (rules 11-combat "Multi-target"). */

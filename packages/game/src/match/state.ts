@@ -15,7 +15,10 @@ export interface MatchPlayer {
 
 /** One unit an attack roll resolves against, with its own Defense and result. */
 export interface RollTarget {
+  /** A unit id, or a terrain piece id when `terrain` is set. */
   unitId: string
+  /** The target is a Breakable terrain piece (Ice Wall). */
+  terrain?: boolean
   defense: number
   armor: number
   hits: number
@@ -136,6 +139,8 @@ export interface MatchState {
   terrain?: TerrainPiece[]
   /** Seats that have finished placing terrain during the 'terrain' step. */
   terrainDone?: SeatId[]
+  /** Terrain pieces created by abilities so far (for unique ids). */
+  terrainCreated?: number
   round: number
   phase: MatchPhase
   activeSeat: SeatId

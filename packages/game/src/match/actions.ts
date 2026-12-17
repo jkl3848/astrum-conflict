@@ -39,7 +39,18 @@ export type MatchAction =
    * Attack and heal abilities that roll dice need `targetUnitId` (range, Line of Sight and
    * Stealth are checked). Abilities with no dice, or `special` abilities, ignore it.
    */
-  | { type: 'useAbility'; unitId: string; abilityId: string; targetUnitId?: string | null }
+  /**
+   * `targetTerrainId`: attack a Breakable terrain piece instead of a unit.
+   * `targetSquare`: where an ability that creates terrain (Frozen Barrier) puts it.
+   */
+  | {
+      type: 'useAbility'
+      unitId: string
+      abilityId: string
+      targetUnitId?: string | null
+      targetTerrainId?: string | null
+      targetSquare?: { x: number; y: number } | null
+    }
   /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
   | { type: 'rerollDice'; indices: number[] }
   /**
@@ -85,6 +96,11 @@ export type MatchEvent =
   | { type: 'objectiveScored'; objectiveId: string; seat: SeatId; points: number }
   /** `points` is 0 if this unit's value was already scored (it was Downed before). */
   | { type: 'unitDowned'; unitId: string; scoringSeat: SeatId; points: number }
+  /** A unit taken off the board (a Corrupted unit, or one Siphon replaced with Corrupted). */
+  | { type: 'unitRemoved'; unitId: string }
+  | { type: 'unitSpawned'; unitId: string }
+  | { type: 'terrainCreated'; terrainId: string; x: number; y: number }
+  | { type: 'terrainDamaged'; terrainId: string; damage: number; remaining: number }
   | {
       type: 'recoveryResolved'
       round: number

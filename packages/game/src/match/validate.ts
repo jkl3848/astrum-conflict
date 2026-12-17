@@ -58,7 +58,14 @@ const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('objectiveAction'), unitId: id, objectiveId: id }),
   z.object({ type: z.literal('dropObjective'), objectiveId: id, x: coord, y: coord }),
   z.object({ type: z.literal('moveUnit'), unitId: id, x: coord, y: coord }),
-  z.object({ type: z.literal('useAbility'), unitId: id, abilityId: id, targetUnitId: id.nullish() }),
+  z.object({
+    type: z.literal('useAbility'),
+    unitId: id,
+    abilityId: id,
+    targetUnitId: id.nullish(),
+    targetTerrainId: id.nullish(),
+    targetSquare: z.object({ x: coord, y: coord }).nullish(),
+  }),
   z.object({
     type: z.literal('rerollDice'),
     indices: z.array(z.number().int().min(0).max(MAX_DICE - 1)).min(1).max(MAX_DICE),

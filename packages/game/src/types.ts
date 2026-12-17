@@ -45,7 +45,21 @@ export interface Ability {
   noCounter?: boolean
   /** Printed on the card as a reminder (e.g. a keyword), not an action to use. */
   passive?: boolean
+  /** If this attack Downs a unit, remove it from the board and place a Corrupted unit there. */
+  corruptOnDown?: boolean
+  /**
+   * The ability's target is removed from the board: one of your Corrupted units, or a Downed
+   * unit (replaced by a Corrupted unit). `range` limits how far away it may be.
+   */
+  consume?: { kind: 'corrupted' | 'downed'; range?: number }
+  /** Roll the ability's dice against every unit within `range` of the consumed unit. */
+  blast?: { range: number }
+  /** Create a terrain piece on a chosen square in range (Frozen Barrier's Ice Wall). */
+  createTerrain?: { kind: TerrainKind; breakable: number }
 }
+
+/** Special terrain created by abilities. */
+export type TerrainKind = 'ice-wall'
 
 export interface StatusGain {
   status: StatusId
@@ -204,6 +218,8 @@ export interface UnitState {
   /** Times each Usage:X ability has been used this game. */
   usesSpent?: Record<string, number>
   downed: boolean
+  /** Downed and taken off the board (Siphon's Corrupted replaced it, or a Corrupted unit died). */
+  removed?: boolean
   freeMoveRemaining: number
   /**
    * Set once the opponent has scored this unit's point value. A unit's points count once
