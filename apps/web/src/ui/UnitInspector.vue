@@ -6,7 +6,7 @@ import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
 import { closeKeywordTips } from '../lib/keywordTips'
 import TargetPicker from './TargetPicker.vue'
-import { abilityNeedsTarget, formatRange, gameConstants } from '@astrum/game'
+import { abilityNeedsTarget, abilitySpentReason, formatRange, gameConstants } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
@@ -30,6 +30,11 @@ function formula(ab: Ability) {
 }
 
 function rollLabel(ab: Ability) {
+  const spent = abilitySpentReason(props.unit, ab)
+  if (spent) return ab.exhaust ? 'Exhausted' : 'No uses left'
+  if (ab.area && ab.dice > 0) {
+    return `Roll ${formula(ab)} vs all ${ab.area === 'enemies' ? 'enemies' : 'units'} in range · spend ${ab.energy} EN`
+  }
   if (ab.dice <= 0) return `Use · spend ${ab.energy} EN`
   if (abilityNeedsTarget(ab)) {
     return store.targetingAbilityId === ab.id
@@ -40,7 +45,14 @@ function rollLabel(ab: Ability) {
 }
 
 function canAfford(ab: Ability) {
-  return myTurn.value && props.unit.energy >= ab.energy
+  return myTurn.value && props.unit.energy >= ab.energy && !abilitySpentReason(props.unit, ab)
+}
+
+function usageNote(ab: Ability) {
+  const parts: string[] = []
+  if (ab.usage !== undefined) parts.push(`Usage ${props.unit.usesSpent?.[ab.id] ?? 0}/${ab.usage}`)
+  if (ab.exhaust) parts.push('Exhaust')
+  return parts.join(' · ')
 }
 
 function useAbility(ab: Ability) {
@@ -101,9 +113,16 @@ function useAbility(ab: Ability) {
       <div>
         <h3 class="comic-title text-sm text-[var(--color-banner)]">Abilities</h3>
         <TargetPicker v-if="myTurn" class="mt-2" />
+        <template v-for="ab in (derived?.abilities ?? character.abilities)" :key="ab.id">
+        <div
+          v-if="ab.passive"
+          class="mt-2 w-full border-2 border-black/60 bg-black/30 px-2 py-2 text-left text-xs"
+        >
+          <span class="font-bold uppercase">{{ ab.name }}</span>
+          <span class="text-white/60"> · keyword reminder, not an action</span>
+        </div>
         <button
-          v-for="ab in (derived?.abilities ?? character.abilities)"
-          :key="ab.id"
+          v-else
           type="button"
           class="mt-2 w-full border-2 border-black px-2 py-2 text-left text-black"
           :class="[
@@ -125,7 +144,9 @@ function useAbility(ab: Ability) {
           <div class="mt-2 inline-flex items-center rounded border-2 border-black bg-black px-2 py-1 text-xs font-bold uppercase text-[var(--color-banner)]">
             {{ rollLabel(ab) }}
           </div>
+          <span v-if="usageNote(ab)" class="ml-2 text-[10px] font-bold uppercase">{{ usageNote(ab) }}</span>
         </button>
+        </template>
       </div>
 
       <button

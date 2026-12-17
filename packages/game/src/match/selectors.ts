@@ -3,7 +3,7 @@ import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/
 import type { Ability, UnitState } from '../types.js'
 import { buildingWallKeys, cellKey, MAP_SIZE, type SeatId } from './board.js'
 import { abilityNeedsTarget, formatRange, freeMovementFor, rangeBetween, unitAbilities, unitTraits } from './rules.js'
-import type { MatchState } from './state.js'
+import type { DiceRollView, MatchState } from './state.js'
 
 export interface ReachCell {
   key: string
@@ -217,6 +217,18 @@ export function areaTargets(state: MatchState, unit: UnitState, ability: Ability
       (ability.area === 'all' || t.seat !== unit.seat) &&
       !targetingError(state, unit, ability, t),
   )
+}
+
+/** Hit targets still standing after damage: who a roll's `choose` effect (Timber!) can go to. */
+export function chooseCandidates(state: MatchState, roll: DiceRollView | null | undefined): string[] {
+  if (!roll?.choose) return []
+  const status = roll.choose.status
+  return (roll.targets ?? [])
+    .filter((t) => {
+      const u = findUnit(state, t.unitId)
+      return t.hits > 0 && u && !u.downed && u.hp - t.damage > 0 && !unitTraits(u).immune.includes(status)
+    })
+    .map((t) => t.unitId)
 }
 
 /** A rolled attack/heal waiting for rerolls or resolution. */

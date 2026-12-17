@@ -592,8 +592,9 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'rerollDice', indices })
   }
 
-  function applyRoll() {
-    dispatch({ type: 'resolveRoll' })
+  /** `chosenUnitId`: who gains a `choose` status (Timber!) when several targets were hit. */
+  function applyRoll(chosenUnitId?: string) {
+    dispatch({ type: 'resolveRoll', chosenUnitId: chosenUnitId ?? null })
   }
 
   function defend() {

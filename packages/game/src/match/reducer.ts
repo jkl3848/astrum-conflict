@@ -30,6 +30,7 @@ import {
   canActWith,
   canPlayEpicNow,
   canStart,
+  chooseCandidates,
   findUnit,
   hasReadyUnit,
   reachableFor,
@@ -897,17 +898,6 @@ function logRoll(tx: Tx, roll: DiceRollView, suffix: string) {
 
 function canAffordReroll(u: UnitState): boolean {
   return u.energy >= gameConstants.rerollEnergyCost
-}
-
-/** Hit targets still standing after damage: who a `choose` effect (Timber!) can go to. */
-function chooseCandidates(s: MatchState, roll: DiceRollView): string[] {
-  if (!roll.choose) return []
-  return (roll.targets ?? [])
-    .filter((t) => {
-      const u = findUnit(s, t.unitId)
-      return t.hits > 0 && u && !u.downed && u.hp - t.damage > 0 && !unitTraits(u).immune.includes(roll.choose!.status)
-    })
-    .map((t) => t.unitId)
 }
 
 /** Whether resolving needs the attacker to pick who gets the `choose` effect. */
