@@ -3,80 +3,129 @@
     "id": "calm-yourself",
     "name": "Calm Yourself",
     "characterId": "divinity",
-    "text": "THIS UNIT HEALS 1 HP. YOU MAY REMOVE 1 EFFECT TOKEN FROM EACH ALLY UNIT."
+    "text": "THIS UNIT HEALS 1 HP. YOU MAY REMOVE 1 EFFECT TOKEN FROM EACH ALLY UNIT.",
+    "effects": [
+      { "type": "heal", "who": "self", "hp": 1 },
+      { "type": "removeTokens" }
+    ]
   },
   {
     "id": "cosmic-boost",
     "name": "Cosmic Boost",
-    "text": "ALL UNACTIVATED ALLY UNITS GAIN +1 MAX ENERGY THIS ROUND."
+    "text": "ALL UNACTIVATED ALLY UNITS GAIN +1 MAX ENERGY THIS ROUND.",
+    "effects": [
+      { "type": "boostEnergy", "amount": 1 }
+    ]
   },
   {
     "id": "fight-for-me",
     "name": "Fight For Me",
     "characterId": "dr-ivanto",
-    "text": "SELECT AN ALLY UNIT THAT WAS DOWNED THIS ROUND. RAISE IT TO 2 HP."
+    "text": "SELECT AN ALLY UNIT THAT WAS DOWNED THIS ROUND. RAISE IT TO 2 HP.",
+    "effects": [
+      { "type": "raise", "hp": 2 }
+    ]
   },
   {
     "id": "fight-on-friends",
     "name": "Fight On Friends!",
     "characterId": "eagle",
-    "text": "ALL ALLY UNITS IN RANGE 5 OF THIS UNIT HEAL FOR 1 HP."
+    "text": "ALL ALLY UNITS IN RANGE 5 OF THIS UNIT HEAL FOR 1 HP.",
+    "effects": [
+      { "type": "heal", "who": "allies", "hp": 1, "range": 5 }
+    ]
   },
   {
     "id": "forward",
     "name": "Forward",
-    "text": "ALL ALLIES MAY MAKE A 2 MOVEMENT."
+    "text": "ALL ALLIES MAY MAKE A 2 MOVEMENT.",
+    "effects": [
+      { "type": "move", "who": "allies", "spaces": 2 }
+    ]
   },
   {
     "id": "go-forth-my-minions",
     "name": "Go Forth My Minions",
     "characterId": "siphon",
-    "text": "ALL CORRUPTED UNITS HEAL TO MAX HP. ALL CORRUPTED UNITS MAY MAKE A 2 MOVEMENT. IF THER ARE NO CORRUPTED UNITS ON THE BOARD, YOU MAY PLACE 1 CORRUPTED UNIT IN RANGE 2 OF THIS UNIT."
+    "text": "ALL CORRUPTED UNITS HEAL TO MAX HP. ALL CORRUPTED UNITS MAY MAKE A 2 MOVEMENT. IF THER ARE NO CORRUPTED UNITS ON THE BOARD, YOU MAY PLACE 1 CORRUPTED UNIT IN RANGE 2 OF THIS UNIT.",
+    "effects": [
+      { "type": "heal", "who": "corrupted", "hp": "max" },
+      { "type": "move", "who": "corrupted", "spaces": 2 },
+      { "type": "spawnCorrupted", "range": 2 }
+    ]
   },
   {
     "id": "im-on-fire",
     "name": "I'm On Fire",
     "characterId": "blaze",
-    "text": "THIS UNIT GAINS 6 HEAT TOKENS."
+    "text": "THIS UNIT GAINS 6 HEAT TOKENS.",
+    "effects": [
+      { "type": "status", "who": "self", "status": "heat", "count": 6 }
+    ]
   },
   {
     "id": "immovable",
     "name": "Immovable",
     "characterId": "mountain-jack",
-    "text": "THIS UNIT GAINS 1 SHIELD. SELECT AN ENEMY UNIT IN RANGE 3 OF THIS UNIT TO GAIN 1 STUNNED."
+    "text": "THIS UNIT GAINS 1 SHIELD. SELECT AN ENEMY UNIT IN RANGE 3 OF THIS UNIT TO GAIN 1 STUNNED.",
+    "effects": [
+      { "type": "status", "who": "self", "status": "shield", "count": 1 },
+      { "type": "status", "who": "chosen-enemy", "status": "stunned", "count": 1, "range": 3 }
+    ]
   },
   {
     "id": "no-one-escapes-me",
     "name": "No One Escapes Me",
     "characterId": "wolffe",
-    "text": "AT THE END OF ACTIVATION, THIS UNIT MAY TAKE THE SNIPER SHOT ACTION FOR 0 ENERGY AGAINST A UNIT ALREADY TARGETED THIS TURN."
+    "text": "AT THE END OF ACTIVATION, THIS UNIT MAY TAKE THE SNIPER SHOT ACTION FOR 0 ENERGY AGAINST A UNIT ALREADY TARGETED THIS TURN.",
+    "effects": [
+      { "type": "finalShot", "abilityId": "sniper-shot" }
+    ]
   },
   {
     "id": "one-with-shadows",
     "name": "One With Shadows",
     "characterId": "starlight-defender",
-    "text": "THIS UNIT GAINS 1 STEALTH. THIS UNIT GAINS +3 MOVEMENT FOR THIS ACTIVATION."
+    "text": "THIS UNIT GAINS 1 STEALTH. THIS UNIT GAINS +3 MOVEMENT FOR THIS ACTIVATION.",
+    "effects": [
+      { "type": "status", "who": "self", "status": "stealth", "count": 1 },
+      { "type": "freeMovement", "amount": 3 }
+    ]
   },
   {
     "id": "restore",
     "name": "Restore",
-    "text": "HEAL UP TO 3 HP ON ALLY UNITS. (TOTAL NOT EACH)"
+    "text": "HEAL UP TO 3 HP ON ALLY UNITS. (TOTAL NOT EACH)",
+    "effects": [
+      { "type": "healShared", "total": 3 }
+    ]
   },
   {
     "id": "sabotage",
     "name": "Sabotage",
-    "text": "REMOVE ALL ENERGY FROM 1 ENEMY UNIT OF YOUR CHOICE."
+    "text": "REMOVE ALL ENERGY FROM 1 ENEMY UNIT OF YOUR CHOICE.",
+    "effects": [
+      { "type": "removeEnergy" }
+    ]
   },
   {
     "id": "suffer",
     "name": "Suffer!",
     "characterId": "reaper",
-    "text": "ENEMY UNITS IN RANGE 2 OF THIS UNIT GAIN 1 BLEED. ALL ENEMY UNITS WITH BLEED TAKE 1 DAMAGE."
+    "text": "ENEMY UNITS IN RANGE 2 OF THIS UNIT GAIN 1 BLEED. ALL ENEMY UNITS WITH BLEED TAKE 1 DAMAGE.",
+    "effects": [
+      { "type": "status", "who": "enemies", "status": "bleed", "count": 1, "range": 2 },
+      { "type": "damageWithStatus", "status": "bleed", "damage": 1 }
+    ]
   },
   {
     "id": "white-out",
     "name": "White Out",
     "characterId": "glaciera",
-    "text": "ALL ENEMY UNITS IN RANGE 4 OF THIS UNIT GAIN 1 SLOW. YOU MAY PLACE AN ICE WALL IN RANGE 3 OF THIS UNIT."
+    "text": "ALL ENEMY UNITS IN RANGE 4 OF THIS UNIT GAIN 1 SLOW. YOU MAY PLACE AN ICE WALL IN RANGE 3 OF THIS UNIT.",
+    "effects": [
+      { "type": "status", "who": "enemies", "status": "slow", "count": 1, "range": 4 },
+      { "type": "createTerrain", "kind": "ice-wall", "breakable": 4, "range": 3 }
+    ]
   }
 ]

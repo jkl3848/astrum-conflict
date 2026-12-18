@@ -1,7 +1,7 @@
 import { allStatuses, gameConstants, getCharacter, getEpic } from '../content/bundle.js'
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
 import { applyBleedDamage, refreshPhase } from '../engine/recovery.js'
-import type { Ability, Faction, Pos, StatusId, TeamList, UnitState } from '../types.js'
+import type { Ability, EpicCard, Faction, Pos, StatusId, TeamList, UnitState } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
   cellKey,
@@ -49,6 +49,14 @@ import {
   reachableFor,
   targetingError,
 } from './selectors.js'
+import {
+  epicAffected,
+  epicChoiceError,
+  epicMoveCells,
+  epicTarget,
+  epicTerrainAbility,
+  type EpicChoices,
+} from './epics.js'
 import { epicDeckForList, makeUnit, placeList, sampleLists, unitEliminationPoints } from './setup.js'
 import {
   BOMB_THREAT,
@@ -112,7 +120,7 @@ export function applyAction(state: MatchState, action: MatchAction, ctx: MatchCo
   const tx: Tx = { s: clonePlain(state), ctx, events: [] }
   const denied = actionGuardError(state, action, ctx.actor ?? null)
   if (denied) return { ok: false, error: denied, state: tx.s, events: [] }
-  const error = handle(tx, action)
+  const error = handle(tx, action) ?? endAfterFinalShot(tx)
   if (typeof error === 'string') return { ok: false, error, state: tx.s, events: tx.events }
   return { ok: true, state: tx.s, events: tx.events }
 }
@@ -149,6 +157,8 @@ const TURN_ACTIONS: readonly MatchActionType[] = [
   'objectiveAction',
   'endActivation',
   'playEpic',
+  'epicMove',
+  'finishEpicMoves',
 ]
 /** Manual trackers: allowed for either seat while playing. */
 const TRACKER_ACTIONS: readonly MatchActionType[] = ['drawEpic', 'adjustStat', 'toggleStatus', 'adjustStatus', 'dropObjective']
@@ -264,6 +274,7 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
         square: action.targetSquare ?? null,
         consumeUnitId: action.consumeUnitId ?? null,
         x: action.x ?? null,
+        finalShot: action.finalShot ?? false,
       })
     case 'rerollDice':
       return rerollDice(tx, action.indices)
@@ -276,7 +287,14 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
     case 'endActivation':
       return endActivation(tx, action.unitId ?? null)
     case 'playEpic':
-      return playEpic(tx, action.cardId, action.targetUnitId ?? null)
+      return playEpic(tx, action.cardId, action.targetUnitId ?? null, action.choices ?? {})
+    case 'epicMove':
+      return epicMove(tx, action.unitId, action.x, action.y)
+    case 'finishEpicMoves':
+      if (!tx.s.epicMoves) return 'There is no Epic movement to finish.'
+      tx.s.epicMoves = null
+      log(tx, 'The rest of the Epic movement is skipped.')
+      return
     case 'drawEpic':
       return drawEpic(tx, action.seat)
     case 'adjustStat':
@@ -677,11 +695,47 @@ function rejectIfRollPending(tx: Tx): string | undefined {
   }
 }
 
+/** Why a unit cannot start another action now: an open roll, Epic movement, or its final shot. */
+function rejectIfBusy(tx: Tx): string | undefined {
+  const pendingErr = rejectIfRollPending(tx)
+  if (pendingErr) return pendingErr
+  if (tx.s.epicMoves) {
+    log(tx, 'Take or skip the Epic movement first.')
+    return 'Epic movement is waiting to be taken or skipped.'
+  }
+  if (tx.s.activation?.ending) {
+    log(tx, 'That was the last action of this activation.')
+    return 'This activation is over.'
+  }
+}
+
+/**
+ * No One Escapes Me: the shot is taken "at the end of activation", so the activation ends once
+ * it resolves. A token dropped by its target is placed first.
+ */
+function endAfterFinalShot(tx: Tx): HandlerResult {
+  const s = tx.s
+  if (s.status !== 'playing' || !s.activation?.ending || s.lastRoll?.pending || s.pendingDrops?.length) return
+  return endActivation(tx, s.activation.unitId)
+}
+
+/** Put a unit on a square, at the height of any terrain there, with the tokens it carries. */
+function placeUnit(s: MatchState, u: UnitState, x: number, y: number) {
+  // A Flight unit can end on top of terrain (10-movement), standing at its height.
+  u.pos = { x, y, elev: (s.terrain ?? []).find((t) => t.x === x && t.y === y)?.height ?? 0 }
+  for (const o of s.objectives) {
+    if (o.carrierUnitId === u.id) {
+      o.x = x
+      o.y = y
+    }
+  }
+}
+
 function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   const s = tx.s
   const u = findUnit(s, unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
-  const pendingErr = rejectIfRollPending(tx)
+  const pendingErr = rejectIfBusy(tx)
   if (pendingErr) return pendingErr
   const sx = clampCell(x)
   const sy = clampCell(y)
@@ -699,14 +753,7 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   if (energyUsed > energyAvail) return 'Not enough energy to move there.'
   u.freeMoveRemaining = act.freeBudget - freeUsed
   u.energy = energyAvail - energyUsed
-  // A Flight unit can end on top of terrain (10-movement), standing at its height.
-  u.pos = { x: sx, y: sy, elev: (s.terrain ?? []).find((t) => t.x === sx && t.y === sy)?.height ?? 0 }
-  for (const o of s.objectives) {
-    if (o.carrierUnitId === u.id) {
-      o.x = sx
-      o.y = sy
-    }
-  }
+  placeUnit(s, u, sx, sy)
   const parts: string[] = []
   if (freeUsed) parts.push(`${freeUsed} free`)
   if (energyUsed) parts.push(`${energyUsed} EN`)
@@ -724,6 +771,7 @@ function useAbility(
     square: { x: number; y: number } | null
     consumeUnitId: string | null
     x: number | null
+    finalShot: boolean
   },
 ): HandlerResult {
   const u = findUnit(tx.s, unitId)
@@ -855,9 +903,25 @@ function resolveAbility(
     consumeUnitId?: string | null
     /** X for an X-cost ability (Nova Burst): status tokens to spend. */
     x?: number | null
+    /** No One Escapes Me: 0 Energy, against a unit already targeted, ending the activation. */
+    finalShot?: boolean
   } = {},
 ): HandlerResult {
   const s = tx.s
+  if (opts.finalShot) {
+    const act = s.activation
+    const msg =
+      u.finalShot !== ability.id || act?.unitId !== u.id
+        ? `${charName(u)} cannot use ${ability.name} for free now.`
+        : !targetUnitId || !act.targeted?.includes(targetUnitId)
+          ? `The free ${ability.name} needs a unit already targeted this turn.`
+          : null
+    if (msg) {
+      log(tx, msg)
+      return msg
+    }
+    ability = { ...ability, energy: 0 }
+  }
   if (ability.xFromStatus && !opts.untargeted) {
     const max = maxX(ability, u)
     const x = opts.x ?? max
@@ -887,7 +951,7 @@ function resolveAbility(
     else if (u.activated) log(tx, 'That unit has already activated this round.')
     return 'That unit cannot act now.'
   }
-  const pendingErr = rejectIfRollPending(tx)
+  const pendingErr = rejectIfBusy(tx)
   if (pendingErr) return pendingErr
   const spent = opts.untargeted ? null : abilitySpentReason(u, ability)
   if (spent) {
@@ -960,6 +1024,15 @@ function resolveAbility(
     }
   }
   spendActionEnergy(tx, u, ability.energy)
+  const act = s.activation!
+  if (opts.finalShot) {
+    act.ending = true
+    delete u.finalShot
+  }
+  if (ability.kind === 'melee' || ability.kind === 'ranged') {
+    const enemies = targets.filter((t) => t.seat !== u.seat).map((t) => t.id)
+    if (enemies.length) act.targeted = [...new Set([...(act.targeted ?? []), ...enemies])]
+  }
   // Nova Burst: the X Heat tokens are spent.
   if (ability.xFromStatus && !opts.untargeted) {
     const left = (u.statuses[ability.xFromStatus] ?? 0) - ability.dice
@@ -1327,7 +1400,7 @@ function objectiveAction(tx: Tx, unitId: string, objectiveId: string): HandlerRe
   const s = tx.s
   const u = findUnit(s, unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
-  const pendingErr = rejectIfRollPending(tx)
+  const pendingErr = rejectIfBusy(tx)
   if (pendingErr) return pendingErr
   if (s.scenarioId !== BOMB_THREAT) return 'This scenario has no Objective Actions.'
   const obj = s.objectives.find((o) => o.id === objectiveId)
@@ -1373,7 +1446,7 @@ function defend(tx: Tx, unitId: string): HandlerResult {
   const s = tx.s
   const u = findUnit(s, unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
-  const pendingErr = rejectIfRollPending(tx)
+  const pendingErr = rejectIfBusy(tx)
   if (pendingErr) return pendingErr
   const cost = gameConstants.defendEnergyCost
   if (u.energy < cost) {
@@ -1396,6 +1469,7 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
   if (s.status !== 'playing') return 'The match is not in play.'
   const pendingErr = rejectIfRollPending(tx)
   if (pendingErr) return pendingErr
+  if (s.epicMoves) return 'Epic movement is waiting to be taken or skipped.'
   const selected = findUnit(s, selectedUnitId)
   const acting =
     findUnit(s, s.activation?.unitId) ?? (selected && canActWith(s, selected) ? selected : null)
@@ -1405,6 +1479,9 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
   }
   acting.activated = true
   acting.freeMoveRemaining = 0
+  // One With Shadows and No One Escapes Me last for this activation only.
+  delete acting.moveBonus
+  delete acting.finalShot
   s.activation = null
   // Dropped tokens not placed by now stay where they fell.
   s.pendingDrops = []
@@ -1450,6 +1527,12 @@ function endRound(tx: Tx) {
     if (r.downed) downUnit(tx, u)
   }
 
+  // Effects that last for the round are over.
+  for (const u of s.units) {
+    delete u.energyBonus
+    delete u.moveBonus
+    delete u.finalShot
+  }
   // Eagle: "At the start of the Recovery Phase, ally units in Range 3 gain +1 max Energy for the round."
   const auraBonus = new Map<string, number>()
   for (const src of s.units) {
@@ -1473,6 +1556,7 @@ function endRound(tx: Tx) {
   for (const u of s.units) {
     const bonus = auraBonus.get(u.id)
     if (bonus && !u.statuses.stunned) {
+      u.energyBonus = bonus
       u.energy += bonus
       log(tx, `${charName(u)} gains +${bonus} max Energy this round (${u.energy}).`)
     }
@@ -1615,7 +1699,12 @@ function drawEpic(tx: Tx, seat: SeatId): HandlerResult {
   log(tx, `${seatName(s, seat)} could not draw a usable Epic Card.`)
 }
 
-function playEpic(tx: Tx, cardId: string, targetUnitId: string | null): HandlerResult {
+/**
+ * Play an Epic Card (05-epic-cards): the unit it affects is unactivated, unexhausted and back
+ * to max Energy, then the card's written effects apply. Everything is checked first, so a
+ * refused card changes nothing.
+ */
+function playEpic(tx: Tx, cardId: string, targetUnitId: string | null, choices: EpicChoices): HandlerResult {
   const s = tx.s
   if (!canPlayEpicNow(s, tx.ctx.actor ?? null)) {
     log(tx, 'Epic Cards are played at the start of your turn, before activating a unit.')
@@ -1627,29 +1716,145 @@ function playEpic(tx: Tx, cardId: string, targetUnitId: string | null): HandlerR
   if (idx < 0) return 'That card is not in hand.'
   const card = getEpic(cardId)
   if (!card) return 'Unknown Epic Card.'
-  let target: UnitState | null
-  if (card.characterId) {
-    target = s.units.find((u) => u.seat === seat && u.characterId === card.characterId && !u.downed) ?? null
-    if (!target) {
+  const target = epicTarget(s, seat, card, targetUnitId)
+  if (!target) {
+    if (card.characterId) {
       log(tx, `${card.name} needs ${getCharacter(card.characterId)?.name ?? card.characterId} on the board.`)
       return 'Required character is not on the board.'
     }
-  } else {
-    target = findUnit(s, targetUnitId)
-    if (!target || target.seat !== seat || target.downed) {
-      log(tx, 'Select an ally, then play that Epic Card on them.')
-      return 'Epic needs an ally target.'
-    }
+    log(tx, 'Select an ally, then play that Epic Card on them.')
+    return 'Epic needs an ally target.'
+  }
+  const choiceErr = epicChoiceError(s, card, target, choices)
+  if (choiceErr) {
+    log(tx, choiceErr)
+    return choiceErr
   }
   target.activated = false
   target.exhausted = []
   // Stunned: cannot gain Energy.
-  target.energy = target.statuses.stunned ? 0 : target.maxEnergy
-  target.freeMoveRemaining = freeMovementFor(target)
+  target.energy = target.statuses.stunned ? 0 : target.maxEnergy + (target.energyBonus ?? 0)
   zone.hand.splice(idx, 1)
   zone.discard.push(cardId)
-  log(tx, `Played ${card.name} on ${getCharacter(target.characterId)?.name}. They are ready to activate.`)
+  log(tx, `Played ${card.name} on ${charName(target)}. They are ready to activate.`)
   tx.events.push({ type: 'epicPlayed', seat, cardId, targetUnitId: target.id })
+  applyEpicEffects(tx, card, target, choices)
+  // After the effects, which can change Free Movement (One With Shadows).
+  target.freeMoveRemaining = freeMovementFor(target)
+  checkWipeout(tx)
+}
+
+function healUnit(tx: Tx, u: UnitState, hp: number, sourceUnitId: string) {
+  const amount = Math.min(hp, u.maxHp - u.hp)
+  if (amount <= 0) return
+  u.hp += amount
+  log(tx, `${charName(u)} heals ${amount} (${u.hp}/${u.maxHp} HP).`)
+  tx.events.push({ type: 'unitHealed', unitId: u.id, sourceUnitId, amount, hp: u.hp })
+}
+
+/** Apply a card's effects in printed order. `choices` were checked by `epicChoiceError`. */
+function applyEpicEffects(tx: Tx, card: EpicCard, self: UnitState, choices: EpicChoices) {
+  const s = tx.s
+  // "If there are no Corrupted units" is about the board as the card is played.
+  const hadCorrupted = corruptedCount(s, self.seat).onBoard > 0
+  for (const e of card.effects) {
+    switch (e.type) {
+      case 'heal':
+        for (const u of epicAffected(s, self, e.who, e.range)) healUnit(tx, u, e.hp === 'max' ? u.maxHp : e.hp, self.id)
+        break
+      case 'healShared':
+        for (const h of choices.heals ?? []) healUnit(tx, findUnit(s, h.unitId)!, h.hp, self.id)
+        break
+      case 'removeTokens':
+        for (const r of choices.removeTokens ?? []) changeStatus(tx, findUnit(s, r.unitId)!, r.status, -1)
+        break
+      case 'boostEnergy':
+        for (const u of epicAffected(s, self, 'allies')) {
+          if (u.activated) continue
+          if (u.statuses.stunned) {
+            log(tx, `${charName(u)} is Stunned and cannot gain Energy.`)
+            continue
+          }
+          u.energyBonus = (u.energyBonus ?? 0) + e.amount
+          u.energy += e.amount
+          log(tx, `${charName(u)} gains +${e.amount} max Energy this round (${u.energy}).`)
+        }
+        break
+      case 'raise': {
+        const u = findUnit(s, choices.unitId)
+        if (!u) {
+          log(tx, `${card.name}: no ally was Downed this round.`)
+          break
+        }
+        u.downed = false
+        u.hp = Math.min(u.maxHp, e.hp)
+        log(tx, `${charName(u)} is raised to ${u.hp} HP.`)
+        tx.events.push({ type: 'unitHealed', unitId: u.id, sourceUnitId: self.id, amount: u.hp, hp: u.hp })
+        break
+      }
+      case 'move': {
+        const unitIds = epicAffected(s, self, e.who).map((u) => u.id)
+        if (unitIds.length) s.epicMoves = { cardId: card.id, spaces: e.spaces, unitIds }
+        break
+      }
+      case 'spawnCorrupted':
+        if (!hadCorrupted && choices.square) spawnCorrupted(tx, self.seat, choices.square)
+        break
+      case 'status': {
+        const chosen = e.who === 'chosen-enemy' ? findUnit(s, choices.unitId) : null
+        const units = e.who === 'chosen-enemy' ? (chosen ? [chosen] : []) : epicAffected(s, self, e.who, e.range)
+        for (const u of units) changeStatus(tx, u, e.status, e.count)
+        break
+      }
+      case 'freeMovement':
+        self.moveBonus = (self.moveBonus ?? 0) + e.amount
+        log(tx, `${charName(self)} gains +${e.amount} Movement for this activation.`)
+        break
+      case 'finalShot':
+        self.finalShot = e.abilityId
+        break
+      case 'removeEnergy': {
+        const u = findUnit(s, choices.unitId)
+        if (!u) break
+        log(tx, `${charName(u)} loses all Energy (${u.energy}).`)
+        u.energy = 0
+        break
+      }
+      case 'damageWithStatus':
+        for (const u of epicAffected(s, self, 'enemies')) {
+          if (!u.statuses[e.status]) continue
+          // Not an attack, so Defense and Armor do not apply.
+          const damage = Math.min(u.hp, e.damage)
+          u.hp -= damage
+          log(tx, `${charName(u)} takes ${damage} damage from ${card.name} (${u.hp}/${u.maxHp} HP).`)
+          tx.events.push({ type: 'unitDamaged', unitId: u.id, sourceUnitId: self.id, damage, hp: u.hp, cause: 'epic' })
+          if (u.hp === 0) downUnit(tx, u)
+        }
+        break
+      case 'createTerrain':
+        if (choices.square) createTerrain(tx, self, epicTerrainAbility(card, e), choices.square)
+        break
+      default: {
+        const never: never = e
+        throw new Error(`Unknown Epic effect ${(never as { type: string }).type}`)
+      }
+    }
+  }
+}
+
+/** One unit takes its movement from an Epic Card. It costs nothing and does not activate it. */
+function epicMove(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
+  const s = tx.s
+  const moves = s.epicMoves
+  const u = findUnit(s, unitId)
+  if (!moves || !u || !moves.unitIds.includes(unitId)) return 'That unit has no Epic movement to take.'
+  const cell = epicMoveCells(s, unitId).find((c) => c.x === x && c.y === y)
+  if (!cell) return 'Square is out of reach.'
+  placeUnit(s, u, x, y)
+  log(tx, `${charName(u)} moved to ${x},${y} (${getEpic(moves.cardId)?.name ?? 'Epic'}).`)
+  tx.events.push({ type: 'unitMoved', unitId: u.id, x, y, freeUsed: cell.cost, energyUsed: 0 })
+  const unitIds = moves.unitIds.filter((id) => id !== unitId)
+  s.epicMoves = unitIds.length ? { ...moves, unitIds } : null
 }
 
 // ---------------------------------------------------------------------------
@@ -1677,7 +1882,7 @@ function adjustStat(tx: Tx, unitId: string, stat: 'hp' | 'energy', delta: number
       log(tx, `${charName(u)} is Stunned and cannot gain Energy.`)
       return 'Stunned units cannot gain Energy.'
     }
-    u.energy = Math.max(0, Math.min(u.maxEnergy, u.energy + delta))
+    u.energy = Math.max(0, Math.min(u.maxEnergy + (u.energyBonus ?? 0), u.energy + delta))
   }
 }
 
@@ -1781,6 +1986,7 @@ function downUnit(tx: Tx, u: UnitState) {
   }
   u.hp = 0
   u.downed = true
+  u.downedRound = tx.s.round
   const other = otherSeat(u.seat)
   if (u.eliminationScored) {
     log(tx, `${charName(u)} downed again (points already scored).`)

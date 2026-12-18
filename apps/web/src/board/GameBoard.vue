@@ -52,6 +52,16 @@ const hint = computed(() => {
       : 'Click a building to select it, then click empty board to place it'
   }
   if (g.status !== 'playing') return `${MAP_SIZE}×${MAP_SIZE}`
+  if (store.epicDraft) {
+    return store.epicOptions?.square?.keys.length
+      ? 'Playing an Epic Card · Click a highlighted square, or play it without one'
+      : 'Playing an Epic Card · Make its choices in the card panel'
+  }
+  if (g.epicMoves) {
+    return store.epicMoves
+      ? `Epic movement · Each unit may move ${g.epicMoves.spaces} · Pick a unit, then a green square`
+      : 'Your opponent is taking Epic movement'
+  }
   if (store.targetingAbility?.createTerrain) {
     return `${store.targetingAbility.name} · Click a blue square in range to create the Ice Wall`
   }
@@ -110,6 +120,7 @@ function onCell(x: number, y: number) {
     return
   }
   if (g.status !== 'playing') return
+  if (store.chooseEpicSquare(x, y)) return
   if (!store.selectedUnitId) return
   if (store.targetingAbility && store.targetSquare(x, y)) return
   store.moveSelectedTo(x, y)

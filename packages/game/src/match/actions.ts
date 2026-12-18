@@ -1,5 +1,6 @@
 import type { Faction, StatusId, TeamList } from '../types.js'
 import type { SeatId } from './board.js'
+import type { EpicChoices } from './epics.js'
 import type { DiceRollView, MatchEndReason, MatchWinner, PlayMode } from './state.js'
 
 /** Every state transition the match supports. All payloads are JSON-serializable. */
@@ -54,6 +55,8 @@ export type MatchAction =
       consumeUnitId?: string | null
       /** X-cost abilities (Nova Burst): how many status tokens to spend. Default: all. */
       x?: number | null
+      /** No One Escapes Me: use the ability for 0 Energy as the unit's last action. */
+      finalShot?: boolean | null
     }
   /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
   | { type: 'rerollDice'; indices: number[] }
@@ -73,7 +76,11 @@ export type MatchAction =
   /** `unitId` is the selected unit, used if no unit has begun activating yet. */
   | { type: 'endActivation'; unitId?: string | null }
   /** `targetUnitId` is used for epics not tied to a specific character. */
-  | { type: 'playEpic'; cardId: string; targetUnitId?: string | null }
+  | { type: 'playEpic'; cardId: string; targetUnitId?: string | null; choices?: EpicChoices | null }
+  /** Take one unit's movement from an Epic Card (Forward, Go Forth My Minions). */
+  | { type: 'epicMove'; unitId: string; x: number; y: number }
+  /** Skip whatever Epic movement is left. */
+  | { type: 'finishEpicMoves' }
   | { type: 'drawEpic'; seat: SeatId }
   // Manual trackers (no turn restrictions)
   | { type: 'adjustStat'; unitId: string; stat: 'hp' | 'energy'; delta: number }
@@ -90,7 +97,7 @@ export type MatchEvent =
   | { type: 'activationEnded'; unitId: string; nextSeat: SeatId; newRound: boolean }
   | { type: 'diceRolled'; unitId: string; roll: DiceRollView }
   | { type: 'diceRerolled'; unitId: string; indices: number[]; roll: DiceRollView }
-  | { type: 'unitDamaged'; unitId: string; sourceUnitId: string | null; damage: number; hp: number; cause: 'attack' | 'bleed' }
+  | { type: 'unitDamaged'; unitId: string; sourceUnitId: string | null; damage: number; hp: number; cause: 'attack' | 'bleed' | 'epic' }
   | { type: 'unitHealed'; unitId: string; sourceUnitId: string; amount: number; hp: number }
   | { type: 'unitDefended'; unitId: string }
   | { type: 'objectivePlaced'; objectiveId: string; seat: SeatId }

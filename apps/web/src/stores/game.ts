@@ -5,6 +5,9 @@ import {
   abilityTargets,
   consumeError,
   createTerrainSquares,
+  epicMoveCells,
+  epicOptionsFor,
+  getEpic,
   terrainTargets,
   applyAction,
   canActWith as canActWithSel,
@@ -69,6 +72,20 @@ export type LocalGame = MatchState
 export type { DiceRollView, EpicZone, ReachCell, TargetOption } from '@astrum/game'
 export type TargetState = 'valid' | 'invalid' | null
 
+/** An Epic Card being played, with the choices made so far. */
+export interface EpicDraft {
+  cardId: string
+  /** Ally a generic card refreshes. */
+  targetUnitId: string | null
+  /** Unit the card's text selects. */
+  unitId: string | null
+  square: { x: number; y: number } | null
+  /** Token to remove, by unit id (Calm Yourself). */
+  tokens: Record<string, StatusId>
+  /** HP to heal, by unit id (Restore). */
+  heals: Record<string, number>
+}
+
 export const useGameStore = defineStore('game', () => {
   const game = ref<LocalGame | null>(null)
   const selectedUnitId = ref<string | null>(null)
@@ -98,7 +115,16 @@ export const useGameStore = defineStore('game', () => {
 
   const selectedUnit = computed(() => (game.value ? findUnit(game.value, selectedUnitId.value) : null))
   const activatingUnitId = computed(() => game.value?.activation?.unitId ?? null)
-  const reachCells = computed(() => (game.value ? reachCellsFor(game.value, selectedUnitId.value) : []))
+  const myTurn = computed(() =>
+    Boolean(game.value && (game.value.playMode === 'local' || mySeat.value === game.value.activeSeat)),
+  )
+  /** Epic movement this device may take now (Forward, Go Forth My Minions). */
+  const epicMoves = computed(() => (myTurn.value ? (game.value?.epicMoves ?? null) : null))
+  const reachCells = computed(() => {
+    if (!game.value || epicDraft.value) return []
+    if (epicMoves.value) return epicMoveCells(game.value, selectedUnitId.value)
+    return reachCellsFor(game.value, selectedUnitId.value)
+  })
   const reachableKeys = computed(() => new Set(reachCells.value.map((c) => c.key)))
   /** Attack/heal ability waiting for the player to pick a target (selected unit's). */
   const targetingAbilityId = ref<string | null>(null)
@@ -107,11 +133,15 @@ export const useGameStore = defineStore('game', () => {
     if (!u || !targetingAbilityId.value) return null
     return unitAbilities(u).find((a) => a.id === targetingAbilityId.value) ?? null
   })
-  const targetOptions = computed(() =>
-    game.value && targetingAbilityId.value
-      ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
-      : [],
-  )
+  /** Targeting the free shot from No One Escapes Me: only units already targeted count. */
+  const targetingFinalShot = ref(false)
+  const targetOptions = computed(() => {
+    if (!game.value || !targetingAbilityId.value) return []
+    const options = abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
+    if (!targetingFinalShot.value) return options
+    const targeted = game.value.activation?.targeted ?? []
+    return options.filter((o) => targeted.includes(o.unitId))
+  })
   /** Tokens to spend/discard for the ability being targeted (Blaze's Heat boost). */
   const targetingX = ref<number | null>(null)
   /** Reuse: the Downed unit chosen to remove, before choosing who to heal. */
@@ -127,7 +157,7 @@ export const useGameStore = defineStore('game', () => {
   })
   /** Breakable terrain (Ice Walls) the targeting attack could hit instead of a unit. */
   const terrainOptions = computed(() =>
-    game.value && targetingAbilityId.value
+    game.value && targetingAbilityId.value && !targetingFinalShot.value
       ? terrainTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
       : [],
   )
@@ -137,6 +167,19 @@ export const useGameStore = defineStore('game', () => {
       ? new Set(createTerrainSquares(game.value, selectedUnitId.value, targetingAbility.value.id))
       : new Set<string>(),
   )
+  // --- playing an Epic Card ---------------------------------------------------------
+  const epicDraftState = ref<EpicDraft | null>(null)
+  /** The Epic Card being played, while it still can be. */
+  const epicDraft = computed(() => {
+    const d = epicDraftState.value
+    const g = game.value
+    return d && g && canPlayEpicNowSel(g, mySeat.value) && g.epics[g.activeSeat].hand.includes(d.cardId) ? d : null
+  })
+  const epicOptions = computed(() =>
+    game.value && epicDraft.value ? epicOptionsFor(game.value, epicDraft.value.cardId, epicDraft.value.targetUnitId) : null,
+  )
+  const epicSquares = computed(() => new Set(epicOptions.value?.square?.keys ?? []))
+  const epicError = ref<string | null>(null)
   /** Last rejected target choice, shown next to the target list. */
   const targetError = ref<string | null>(null)
   const pendingRoll = computed(() => (game.value ? pendingRollSel(game.value) : null))
@@ -175,7 +218,9 @@ export const useGameStore = defineStore('game', () => {
       for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++) if (fn(x, y)) keys.add(`${x},${y}`)
     }
     const deployer = selectedUnit.value
-    if (terrainSquares.value.size) {
+    if (epicSquares.value.size) {
+      for (const k of epicSquares.value) keys.add(k)
+    } else if (terrainSquares.value.size) {
       for (const k of terrainSquares.value) keys.add(k)
     } else if (setupStep.value === 'deploy' && deployer && canDeploySeat(deployer.seat)) {
       for (const p of allZoneSquares()) {
@@ -405,10 +450,12 @@ export const useGameStore = defineStore('game', () => {
         break
       case 'activationEnded':
         cancelTargeting()
+        cancelEpic()
         selectedUnitId.value = firstReadyUnit(state, e.nextSeat)?.id ?? null
         break
       case 'matchFinished':
         cancelTargeting()
+        cancelEpic()
         break
     }
   }
@@ -554,6 +601,18 @@ export const useGameStore = defineStore('game', () => {
       dispatch({ type: 'placeObjective', unitId: id })
       return
     }
+    // While playing an Epic Card, clicking a unit picks it for the card.
+    if (epicDraft.value) {
+      const option = epicOptions.value?.unit?.options.find((o) => o.unitId === id)
+      const u = game.value ? findUnit(game.value, id) : null
+      if (option) {
+        epicError.value = option.reason
+        if (!option.reason) updateEpicDraft({ unitId: id })
+      } else if (!getEpic(epicDraft.value.cardId)?.characterId && u && u.seat === game.value?.activeSeat && !u.downed) {
+        updateEpicDraft({ targetUnitId: id })
+      }
+      return
+    }
     // While choosing a target, clicking another unit (board or list) targets it.
     if (targetingAbilityId.value && id !== selectedUnitId.value) {
       chooseTarget(id)
@@ -569,6 +628,7 @@ export const useGameStore = defineStore('game', () => {
     targetError.value = null
     consumePick.value = null
     targetingX.value = null
+    targetingFinalShot.value = false
   }
 
   /** Apply a roll still open for rerolls before the acting player does something else. */
@@ -580,6 +640,11 @@ export const useGameStore = defineStore('game', () => {
     if (!selectedUnitId.value) return
     // Clicks on units also reach the grid; only legal destinations do anything.
     if (!reachableKeys.value.has(`${x},${y}`)) return
+    if (epicMoves.value) {
+      const res = dispatch({ type: 'epicMove', unitId: selectedUnitId.value, x, y })
+      if (res?.ok) selectedUnitId.value = afterEpicMoves(res.state)
+      return
+    }
     cancelTargeting()
     resolvePendingRoll()
     dispatch({ type: 'moveUnit', unitId: selectedUnitId.value, x, y })
@@ -633,6 +698,7 @@ export const useGameStore = defineStore('game', () => {
       targetUnitId,
       consumeUnitId: consumePick.value,
       x: targetingX.value,
+      finalShot: targetingFinalShot.value,
     })
     if (res?.ok) cancelTargeting()
     else targetError.value = res?.error ?? null
@@ -685,6 +751,10 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function targetStateFor(unitId: string): TargetState {
+    if (epicDraft.value) {
+      const pick = epicOptions.value?.unit?.options.find((o) => o.unitId === unitId)
+      return pick ? (pick.reason ? 'invalid' : 'valid') : null
+    }
     if (!targetingAbilityId.value) return null
     const list = consumeOptions.value.length ? consumeOptions.value : targetOptions.value
     const option = list.find((o) => o.unitId === unitId)
@@ -723,9 +793,79 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'endActivation', unitId: selectedUnitId.value })
   }
 
+  /** Aim the free shot from No One Escapes Me. */
+  function startFinalShot() {
+    const ability = selectedUnit.value?.finalShot
+    cancelTargeting()
+    if (!ability) return
+    targetingAbilityId.value = ability
+    targetingFinalShot.value = true
+  }
+
+  /** Start playing an Epic Card. Cards with nothing to choose are played right away. */
   function playEpic(cardId: string) {
-    resolvePendingRoll()
-    dispatch({ type: 'playEpic', cardId, targetUnitId: selectedUnitId.value })
+    const g = game.value
+    const card = getEpic(cardId)
+    if (!g || !card) return
+    cancelTargeting()
+    const selected = selectedUnit.value
+    const targetUnitId = selected && selected.seat === g.activeSeat && !selected.downed ? selected.id : null
+    epicDraftState.value = { cardId, targetUnitId, unitId: null, square: null, tokens: {}, heals: {} }
+    epicError.value = null
+    const o = epicOptionsFor(g, cardId, targetUnitId)
+    if (card.characterId && !o?.unit && !o?.square && !o?.tokens && !o?.heals) confirmEpic()
+  }
+
+  function updateEpicDraft(patch: Partial<EpicDraft>) {
+    if (!epicDraftState.value) return
+    epicDraftState.value = { ...epicDraftState.value, ...patch }
+    epicError.value = null
+  }
+
+  function cancelEpic() {
+    epicDraftState.value = null
+    epicError.value = null
+  }
+
+  /** A board click while playing a card that places something. Returns whether it was used. */
+  function chooseEpicSquare(x: number, y: number): boolean {
+    if (!epicDraft.value) return false
+    if (epicSquares.value.has(`${x},${y}`)) updateEpicDraft({ square: { x, y } })
+    return true
+  }
+
+  function confirmEpic() {
+    const d = epicDraftState.value
+    if (!d) return
+    const res = dispatch({
+      type: 'playEpic',
+      cardId: d.cardId,
+      targetUnitId: d.targetUnitId,
+      choices: {
+        unitId: d.unitId,
+        square: d.square ? { ...d.square } : null,
+        removeTokens: Object.entries(d.tokens).map(([unitId, status]) => ({ unitId, status })),
+        heals: Object.entries(d.heals)
+          .filter(([, hp]) => hp > 0)
+          .map(([unitId, hp]) => ({ unitId, hp })),
+      },
+    })
+    if (!res?.ok) {
+      epicError.value = res?.error ?? null
+      return
+    }
+    cancelEpic()
+    if (res.state.epicMoves) selectedUnitId.value = res.state.epicMoves.unitIds[0]
+  }
+
+  /** Next unit with Epic movement to take, or else the first that can activate. */
+  function afterEpicMoves(state: MatchState): string | null {
+    return state.epicMoves?.unitIds[0] ?? firstReadyUnit(state, state.activeSeat)?.id ?? null
+  }
+
+  function finishEpicMoves() {
+    const res = dispatch({ type: 'finishEpicMoves' })
+    if (res?.ok) selectedUnitId.value = afterEpicMoves(res.state)
   }
 
   function drawEpicForSeat(seat: SeatId) {
@@ -822,6 +962,17 @@ export const useGameStore = defineStore('game', () => {
     adjustStatus,
     useAbility,
     playEpic,
+    epicDraft,
+    epicOptions,
+    epicError,
+    updateEpicDraft,
+    cancelEpic,
+    confirmEpic,
+    chooseEpicSquare,
+    epicMoves,
+    finishEpicMoves,
+    startFinalShot,
+    targetingFinalShot,
     drawEpicForSeat,
     rollAttack,
     endActivation,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { allScenarios, getCharacter, statusCap, type Faction, type StatusId, type TeamList } from '@astrum/game'
+import { allScenarios, getCharacter, getEpic, statusCap, type Faction, type StatusId, type TeamList } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 import { useRulesDrawer } from '../stores/rulesDrawer'
 import GameBoard from '../board/GameBoard.vue'
@@ -373,7 +373,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
             <div class="mt-1 text-xs">
               <span class="text-[var(--color-hp)]">{{ u.hp }}/{{ u.maxHp }}</span>
               ·
-              <span class="text-[var(--color-energy)]">{{ u.energy }}/{{ u.maxEnergy }}</span>
+              <span class="text-[var(--color-energy)]">{{ u.energy }}/{{ u.maxEnergy + (u.energyBonus ?? 0) }}</span>
             </div>
             <div class="mt-1 flex flex-wrap gap-1">
               <span v-for="s in statusKeys" :key="s" class="inline-flex">
@@ -507,11 +507,32 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
             A Downed unit dropped an objective token. Click a square within Range 1 to place it, or
             <button type="button" class="underline" @click="store.dropObjectiveAt(store.myPendingDrop.from.x, store.myPendingDrop.from.y)">leave it where it fell</button>.
           </div>
+          <div
+            v-if="store.epicMoves"
+            class="ink-panel border-2 border-[var(--color-banner)] p-3 text-sm"
+            data-testid="epic-moves"
+          >
+            <p>
+              {{ getEpic(store.epicMoves.cardId)?.name }}: each unit may move {{ store.epicMoves.spaces }} for free.
+              Pick a unit, then a green square.
+            </p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <button
+                v-for="id in store.epicMoves.unitIds"
+                :key="id"
+                type="button"
+                class="rounded border border-black/60 px-2 py-1 text-xs"
+                :class="id === store.selectedUnitId ? 'bg-[var(--color-teal)] font-bold text-black' : 'bg-black/40'"
+                @click="store.selectUnit(id)"
+              >{{ getCharacter(store.game.units.find((u) => u.id === id)?.characterId ?? '')?.name }}</button>
+              <button type="button" class="comic-btn !py-1 !px-3 text-xs" @click="store.finishEpicMoves()">Done moving</button>
+            </div>
+          </div>
           <UnitInspector v-if="store.selectedUnit" :unit="store.selectedUnit" />
           <div v-else class="ink-panel p-4 text-sm text-white/70">
             {{ store.setupStep === 'buildings' ? 'Place buildings, choose a scenario, then lock the buildings.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : store.setupStep === 'deploy' ? 'Select one of your units to deploy it.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
           </div>
-          <div v-if="store.selectedUnit && store.game.status === 'playing'" class="flex flex-wrap gap-2 px-1">
+          <div v-if="store.selectedUnit && store.game.status === 'playing' && !store.game.epicMoves" class="flex flex-wrap gap-2 px-1">
             <button type="button" class="comic-btn !py-1 !px-3 text-sm" @click="store.endActivation()">End Activation</button>
           </div>
           <EpicHand v-if="store.game.status === 'playing'" seat="A" />

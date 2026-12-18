@@ -79,7 +79,9 @@ const MOVEMENT_BONUS = /^(?:GAIN\s+)?\+(\d+)\s+MOVEMENT(?:\s+WHILE THIS UNIT HAS
  * Bonuses conditional on a status ("+1 MOVEMENT WHILE THIS UNIT HAS STEALTH") count only
  * while the unit has it. Slow is not applied here.
  */
-export function freeMovementFor(u: Pick<UnitState, 'characterId' | 'upgradeIds' | 'statuses'>): number {
+export function freeMovementFor(
+  u: Pick<UnitState, 'characterId' | 'upgradeIds' | 'statuses' | 'moveBonus'>,
+): number {
   const c = getCharacter(u.characterId)
   const texts = [c?.passive ?? '', ...upgradesOf(u).map((up) => up.text)]
   let bonus = 0
@@ -92,7 +94,7 @@ export function freeMovementFor(u: Pick<UnitState, 'characterId' | 'upgradeIds' 
       bonus += Number(m[1])
     }
   }
-  return gameConstants.freeMovement + bonus
+  return gameConstants.freeMovement + bonus + (u.moveBonus ?? 0)
 }
 
 /**

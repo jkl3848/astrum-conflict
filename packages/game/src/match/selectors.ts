@@ -108,7 +108,7 @@ export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
 /** Map of "x,y" -> movement cost from the unit's move anchor. Empty if the unit cannot act. */
 export function reachableFor(state: MatchState, unitId: string | null | undefined): Map<string, number> {
   const u = findUnit(state, unitId)
-  if (!u || !canActWith(state, u)) return new Map<string, number>()
+  if (!u || !canActWith(state, u) || state.epicMoves || state.activation?.ending) return new Map<string, number>()
   const hasFlight = unitTraits(u).flight
   const origin = moveAnchor(state, u)
   return reachableSquares({
@@ -147,7 +147,7 @@ export function canSeeEpicHand(state: MatchState, seat: SeatId, viewer: SeatId |
 /** Epic Cards are played at the start of a turn, before any unit activates. */
 export function canPlayEpicNow(state: MatchState, viewer: SeatId | null): boolean {
   if (state.status !== 'playing') return false
-  if (state.activation) return false
+  if (state.activation || state.epicMoves) return false
   if (state.playMode === 'local') return true
   return viewer === state.activeSeat
 }
@@ -188,6 +188,9 @@ export function targetingError(
     if (target.removed) return `${name} is not on the board.`
     if (!target.downed) return `${ability.name} needs a Downed ally.`
     if (target.seat !== attacker.seat) return `${ability.name} can only raise an ally.`
+    if (state.units.some((o) => !o.downed && o.pos.x === target.pos.x && o.pos.y === target.pos.y)) {
+      return `Another unit is standing on ${name}'s square.`
+    }
     const r = rangeBetween(attacker.pos, target.pos)
     if (r < ability.range.min || r > ability.range.max) {
       return `${name} is out of range (range ${r}; ${ability.name} reaches ${formatRange(ability)}).`

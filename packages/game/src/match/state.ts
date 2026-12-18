@@ -133,6 +133,18 @@ export interface ActivationState {
   abilityEnergySpent: number
   /** Units this unit's attacks have damaged this activation (for Drain). */
   damaged?: string[]
+  /** Enemies this unit's attacks have targeted this activation (for No One Escapes Me). */
+  targeted?: string[]
+  /** The unit took its final action: nothing but ending the activation is left. */
+  ending?: boolean
+}
+
+/** Movement an Epic Card granted, taken before the player does anything else. */
+export interface EpicMoves {
+  cardId: string
+  spaces: number
+  /** Units that have not moved yet. */
+  unitIds: string[]
 }
 
 /** Fully serializable match state (JSON-safe: no Maps, Sets, Dates or functions). */
@@ -165,6 +177,8 @@ export interface MatchState {
   lastRoll: DiceRollView | null
   /** In-progress activation, or null between activations. */
   activation: ActivationState | null
+  /** Epic movement waiting to be taken or skipped (Forward, Go Forth My Minions). */
+  epicMoves?: EpicMoves | null
   /** Scenario objective tokens on the board, placed during the setup 'objectives' step. */
   objectives: ObjectiveMarker[]
   /** Current setup step while status is 'setup' (absent on older states: 'buildings'). */

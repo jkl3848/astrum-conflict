@@ -67,6 +67,7 @@ const actionSchema = z.discriminatedUnion('type', [
     targetSquare: z.object({ x: coord, y: coord }).nullish(),
     consumeUnitId: id.nullish(),
     x: z.number().int().min(0).max(MAX_DICE).nullish(),
+    finalShot: z.boolean().nullish(),
   }),
   z.object({
     type: z.literal('rerollDice'),
@@ -85,7 +86,27 @@ const actionSchema = z.discriminatedUnion('type', [
     modifier: optional(z.number().int().min(-10).max(10)),
   }),
   z.object({ type: z.literal('endActivation'), unitId: id.nullish() }),
-  z.object({ type: z.literal('playEpic'), cardId: id, targetUnitId: id.nullish() }),
+  z.object({
+    type: z.literal('playEpic'),
+    cardId: id,
+    targetUnitId: id.nullish(),
+    choices: z
+      .object({
+        unitId: id.nullish(),
+        square: z.object({ x: coord, y: coord }).nullish(),
+        removeTokens: z
+          .array(z.object({ unitId: id, status: z.enum(STATUS_IDS) }))
+          .max(MAX_LIST_UNITS)
+          .nullish(),
+        heals: z
+          .array(z.object({ unitId: id, hp: z.number().int().min(0).max(50) }))
+          .max(MAX_LIST_UNITS)
+          .nullish(),
+      })
+      .nullish(),
+  }),
+  z.object({ type: z.literal('epicMove'), unitId: id, x: coord, y: coord }),
+  z.object({ type: z.literal('finishEpicMoves') }),
   z.object({ type: z.literal('drawEpic'), seat }),
   z.object({
     type: z.literal('adjustStat'),
@@ -143,6 +164,8 @@ export const ONLINE_CLIENT_ACTIONS: readonly MatchActionType[] = [
   'rollAttack',
   'endActivation',
   'playEpic',
+  'epicMove',
+  'finishEpicMoves',
   'drawEpic',
   'adjustStat',
   'toggleStatus',

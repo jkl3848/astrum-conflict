@@ -152,7 +152,35 @@ export interface EpicCard {
   name: string
   characterId?: string
   text: string
+  /** What the card does after the unit is refreshed, in printed order. */
+  effects: EpicEffect[]
 }
+
+/** One part of an Epic Card's text. Choices it needs come with the `playEpic` action. */
+export type EpicEffect =
+  | { type: 'heal'; who: 'self' | 'allies' | 'corrupted'; hp: number | 'max'; range?: number }
+  /** Restore: `total` HP shared among allies as the player likes. */
+  | { type: 'healShared'; total: number }
+  /** Calm Yourself: up to 1 status token off each ally. */
+  | { type: 'removeTokens' }
+  /** Cosmic Boost: unactivated allies gain max Energy for the round. */
+  | { type: 'boostEnergy'; amount: number }
+  /** Fight For Me: raise an ally Downed this round. */
+  | { type: 'raise'; hp: number }
+  /** Units may each move once, at no cost. */
+  | { type: 'move'; who: 'allies' | 'corrupted'; spaces: number }
+  /** If there are no Corrupted units, one may be placed in range. */
+  | { type: 'spawnCorrupted'; range: number }
+  | { type: 'status'; who: 'self' | 'enemies' | 'chosen-enemy'; status: StatusId; count: number; range?: number }
+  /** One With Shadows: extra Free Movement for the unit's next activation. */
+  | { type: 'freeMovement'; amount: number }
+  /** No One Escapes Me: a free use of an ability to end the activation. */
+  | { type: 'finalShot'; abilityId: string }
+  /** Sabotage: a chosen enemy loses all Energy. */
+  | { type: 'removeEnergy' }
+  /** Suffer!: damage every enemy that has the status. */
+  | { type: 'damageWithStatus'; status: StatusId; damage: number }
+  | { type: 'createTerrain'; kind: TerrainKind; breakable: number; range: number }
 
 export interface StatusDef {
   id: StatusId
@@ -248,6 +276,14 @@ export interface UnitState {
   /** Downed and taken off the board (Siphon's Corrupted replaced it, or a Corrupted unit died). */
   removed?: boolean
   freeMoveRemaining: number
+  /** Extra max Energy for this round (Eagle's passive, Cosmic Boost). */
+  energyBonus?: number
+  /** Extra Free Movement for the unit's next activation this round (One With Shadows). */
+  moveBonus?: number
+  /** Ability the unit may use for 0 Energy to end its activation (No One Escapes Me). */
+  finalShot?: string
+  /** Round the unit was last Downed in. */
+  downedRound?: number
   /**
    * Set once the opponent has scored this unit's point value. A unit's points count once
    * (rules 06-winning: "Point Value of Eliminated Enemy Units"), even if it is raised and

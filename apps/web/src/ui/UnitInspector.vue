@@ -23,6 +23,12 @@ const derived = computed(() =>
   character.value ? deriveUnitStats(character.value, upgrades.value) : null,
 )
 const myTurn = computed(() => store.canActWith(props.unit))
+/** No One Escapes Me: the ability this unit may use for free as its last action. */
+const finalShot = computed(() => derived.value?.abilities.find((a) => a.id === props.unit.finalShot) ?? null)
+const canFinalShot = computed(() => {
+  const act = store.game?.activation
+  return act?.unitId === props.unit.id && Boolean(act.targeted?.length)
+})
 /** Tokens chosen to spend on X-cost abilities (Nova Burst), by ability id. Default: all. */
 const xChoice = ref<Record<string, number>>({})
 /** Tokens available to spend (Nova Burst) or discard for a boost (Blaze's Basic Attack). */
@@ -100,7 +106,7 @@ function useAbility(ab: Ability) {
 </script>
 
 <template>
-  <section v-if="character" class="ink-panel flex h-full flex-col overflow-hidden p-3">
+  <section v-if="character" class="ink-panel flex shrink-0 flex-col overflow-hidden p-3 lg:max-h-[60vh]">
     <header class="border-b-2 border-black/40 pb-2">
       <div class="flex items-start justify-between gap-2">
         <div>
@@ -129,7 +135,7 @@ function useAbility(ab: Ability) {
           <div class="text-[10px] uppercase text-[var(--color-energy)]">Energy</div>
           <div class="flex items-center gap-2 font-bold">
             <button type="button" @click="store.adjustStat(unit.id, 'energy', -1)">−</button>
-            {{ unit.energy }}/{{ unit.maxEnergy }}
+            {{ unit.energy }}/{{ unit.maxEnergy + (unit.energyBonus ?? 0) }}
             <button type="button" @click="store.adjustStat(unit.id, 'energy', 1)">+</button>
           </div>
         </div>
@@ -152,6 +158,19 @@ function useAbility(ab: Ability) {
       <div>
         <h3 class="comic-title text-sm text-[var(--color-banner)]">Abilities</h3>
         <TargetPicker v-if="myTurn" class="mt-2" />
+        <button
+          v-if="myTurn && finalShot"
+          type="button"
+          class="mt-2 w-full border-2 border-black bg-[rgba(125,203,196,0.85)] px-2 py-1 text-left text-xs font-bold uppercase text-black disabled:opacity-60"
+          :disabled="!canFinalShot"
+          data-testid="final-shot"
+          @click="store.startFinalShot()"
+        >
+          No One Escapes Me · free {{ finalShot.name }}
+          <span class="block font-normal normal-case">
+            {{ canFinalShot ? 'At a unit already targeted this turn. Ends the activation.' : 'Target a unit first, then take this shot to end the activation.' }}
+          </span>
+        </button>
         <template v-for="ab in (derived?.abilities ?? character.abilities)" :key="ab.id">
         <div
           v-if="ab.passive"
