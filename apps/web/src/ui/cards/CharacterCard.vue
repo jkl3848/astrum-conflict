@@ -65,7 +65,7 @@ defineProps<{
     <footer class="relative mt-3 flex flex-wrap items-center justify-between gap-2 border-t-2 border-black/40 pt-2 text-xs">
       <span class="font-bold">P: {{ character.points }}</span>
       <span class="uppercase tracking-wide text-white/80">{{ character.keywords.join(', ') }}</span>
-      <span class="text-white/70">G{{ character.slots.gear }} T{{ character.slots.trait }}</span>
+      <span class="text-white/70">G{{ character.slots.gear }} T{{ character.slots.trait }} P{{ character.slots.power }}</span>
     </footer>
   </article>
 </template>

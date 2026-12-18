@@ -793,6 +793,14 @@ function applySelfEffects(tx: Tx, u: UnitState, ability: Ability) {
     u.hp = Math.min(u.maxHp, u.hp + self.heal)
     log(tx, `${charName(u)} heals ${u.hp - before} (${u.hp}/${u.maxHp} HP).`)
   }
+  if (self.healDice) {
+    const faces = rollD6(self.healDice, tx.ctx.rng)
+    const healed = resolveHealDice({ faces, constants: gameConstants })
+    const before = u.hp
+    u.hp = Math.min(u.maxHp, u.hp + healed)
+    log(tx, `${ability.name} heal ${self.healDice}d6: [${faces.join(', ')}] → ${charName(u)} heals ${u.hp - before} (${u.hp}/${u.maxHp} HP).`)
+    tx.events.push({ type: 'unitHealed', unitId: u.id, sourceUnitId: u.id, amount: u.hp - before, hp: u.hp })
+  }
   if (self.energy) {
     // Stunned: cannot gain Energy.
     if (u.statuses.stunned) log(tx, `${charName(u)} is Stunned and cannot gain Energy.`)

@@ -354,10 +354,10 @@ describe('abilities', () => {
   })
 
   it('heal abilities count successes above the heal threshold and heal the target', () => {
-    // Divinity grace: heal, 2 dice, 4 energy. 0.5 -> 4, 0.2 -> 2 (threshold 2 => one success)
+    // Divinity grace: heal, 3 dice, 4 energy. 0.5 -> 4, 0.2 -> 2 (threshold 2 => one success)
     let s = patchUnit(playing(), JACK, { hp: 3 })
-    s = ok(s, { type: 'useAbility', unitId: DIVINITY, abilityId: 'grace', targetUnitId: JACK }, makeCtx({ rng: sequenceRng([0.5, 0.2]) }))
-    expect(s.lastRoll).toMatchObject({ kind: 'heal', faces: [4, 2], hits: 1, damage: 1, pending: true })
+    s = ok(s, { type: 'useAbility', unitId: DIVINITY, abilityId: 'grace', targetUnitId: JACK }, makeCtx({ rng: sequenceRng([0.5, 0.2, 0.2]) }))
+    expect(s.lastRoll).toMatchObject({ kind: 'heal', faces: [4, 2, 2], hits: 1, damage: 1, pending: true })
     expect(unit(s, DIVINITY).energy).toBe(2)
     const res = apply(s, { type: 'resolveRoll' })
     expect(res.ok).toBe(true)
@@ -1258,10 +1258,10 @@ describe('multi-target, Counter, Usage and Exhaust', () => {
 
   it('Hammer Spin hits every unit in range, allies included, each against its own Defense', () => {
     let s = withUpgrade(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, 'hammer-spin')
-    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'hammer-spin' }, six(3))
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'hammer-spin' }, six(2))
     expect(s.lastRoll?.targets?.map((t) => t.unitId).sort()).toEqual([DIVINITY, JACK, WOLFFE].sort())
     // Mountain Jack has Armor 1.
-    expect(s.lastRoll?.targets?.find((t) => t.unitId === JACK)).toMatchObject({ hits: 3, damage: 2 })
+    expect(s.lastRoll?.targets?.find((t) => t.unitId === JACK)).toMatchObject({ hits: 2, damage: 1 })
   })
 
   it('Scythe hits enemies only and a crit applies Bleed', () => {
@@ -1478,7 +1478,7 @@ describe('Breakable terrain, Ice Wall and Corrupted units', () => {
     const c = corrupted(s)[0]
     s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'consume', targetUnitId: c.id })
     expect(unit(s, c.id).removed).toBe(true)
-    expect(unit(s, EAGLE).hp).toBe(4)
+    expect(unit(s, EAGLE).hp).toBeGreaterThanOrEqual(1)
   })
 
   it('Corrupted units do not keep a team in the game', () => {
@@ -1490,5 +1490,23 @@ describe('Breakable terrain, Ice Wall and Corrupted units', () => {
     s = ok(s, { type: 'adjustStat', unitId: JACK, stat: 'hp', delta: -99 })
     expect(s.status).toBe('finished')
     expect(s.winner).toBe('B')
+  })
+})
+
+describe('card data from the printed cards', () => {
+  it('Medkit can heal the unit itself', () => {
+    let s = patchUnit(playing(), EAGLE, { upgradeIds: ['medkit'], hp: 2 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'medkit', targetUnitId: EAGLE }, makeCtx({ rng: sequenceRng([0.99]) }))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, EAGLE).hp).toBeGreaterThan(2)
+  })
+
+  it('Consume heals Siphon with a 3-dice heal roll', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 2]), EAGLE, { characterId: 'siphon', upgradeIds: ['corruption', 'consume'], energy: 20, hp: 1 })
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'corruption', targetUnitId: WOLFFE })
+    const c = s.units.find((u) => u.characterId === 'corrupted')!
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'consume', targetUnitId: c.id }, makeCtx({ rng: sequenceRng([0.99]) }))
+    expect(unit(s, EAGLE).hp).toBe(4) // 3 successes, capped at max HP 4
   })
 })

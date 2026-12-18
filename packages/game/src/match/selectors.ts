@@ -184,7 +184,7 @@ export function targetingError(
   const name = getCharacter(target.characterId)?.name ?? target.characterId
   if (ability.consume) return consumeError(attacker, ability, target)
   if (target.downed) return `${name} is Downed.`
-  if (target.id === attacker.id) return 'A unit cannot target itself.'
+  if (target.id === attacker.id) return ability.targetsSelf && ability.kind === 'heal' ? null : 'A unit cannot target itself.'
   const isHeal = ability.kind === 'heal'
   if (!isHeal && target.statuses.stealth) return `${name} has Stealth and cannot be targeted by attacks.`
   if (ability.kind === 'melee' && (attacker.pos.elev ?? 0) !== (target.pos.elev ?? 0)) {
@@ -213,7 +213,12 @@ export function abilityTargets(state: MatchState, unitId: string | null | undefi
   const ability = unitAbilities(u).find((a) => a.id === abilityId)
   if (!ability || !abilityNeedsTarget(ability)) return []
   return state.units
-    .filter((t) => t.id !== u.id && !t.removed && (ability.consume?.kind === 'downed' ? t.downed : !t.downed))
+    .filter(
+      (t) =>
+        (t.id !== u.id || ability.targetsSelf) &&
+        !t.removed &&
+        (ability.consume?.kind === 'downed' ? t.downed : !t.downed),
+    )
     .map((t) => ({ unitId: t.id, reason: targetingError(state, u, ability, t) }))
 }
 

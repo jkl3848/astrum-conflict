@@ -6,6 +6,7 @@ import type {
   Upgrade,
   ValidationIssue,
 } from '../types.js'
+import { SLOT_TYPES } from '../types.js'
 
 export interface ListValidationContext {
   constants: GameConstants
@@ -80,21 +81,15 @@ export function validateTeam(list: TeamList, ctx: ListValidationContext): Valida
     }
     counts.set(unit.characterId, (counts.get(unit.characterId) ?? 0) + 1)
 
-    const gear = unit.upgradeIds.filter((id) => ctx.upgrades.get(id)?.slot === 'gear')
-    const trait = unit.upgradeIds.filter((id) => ctx.upgrades.get(id)?.slot === 'trait')
-    if (gear.length > c.slots.gear) {
-      issues.push({
-        level: 'error',
-        message: `${c.name} has ${gear.length} gear upgrades (slots: ${c.slots.gear}).`,
-        path: unit.characterId,
-      })
-    }
-    if (trait.length > c.slots.trait) {
-      issues.push({
-        level: 'error',
-        message: `${c.name} has ${trait.length} trait upgrades (slots: ${c.slots.trait}).`,
-        path: unit.characterId,
-      })
+    for (const slot of SLOT_TYPES) {
+      const used = unit.upgradeIds.filter((id) => ctx.upgrades.get(id)?.slot === slot).length
+      if (used > c.slots[slot]) {
+        issues.push({
+          level: 'error',
+          message: `${c.name} has ${used} ${slot} upgrades (slots: ${c.slots[slot]}).`,
+          path: unit.characterId,
+        })
+      }
     }
 
     const seen = new Set<string>()

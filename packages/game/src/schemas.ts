@@ -30,11 +30,13 @@ export const abilitySchema = z.object({
   self: z
     .object({
       heal: z.number().int().min(1).optional(),
+      healDice: z.number().int().min(1).optional(),
       energy: z.number().int().min(1).optional(),
       statuses: z.array(statusGainSchema).optional(),
     })
     .optional(),
   noCounter: z.boolean().optional(),
+  targetsSelf: z.boolean().optional(),
   passive: z.boolean().optional(),
   corruptOnDown: z.boolean().optional(),
   consume: z
@@ -57,6 +59,7 @@ export const characterSchema = z.object({
   slots: z.object({
     gear: z.number().int().min(0),
     trait: z.number().int().min(0),
+    power: z.number().int().min(0),
   }),
   abilities: z.array(abilitySchema),
   passive: z.string().optional(),
@@ -95,7 +98,7 @@ export const upgradeSchema = z.object({
   id: z.string(),
   name: z.string(),
   points: z.number().int().min(0),
-  slot: z.enum(['gear', 'trait']),
+  slot: z.enum(['gear', 'trait', 'power']),
   restrictions: z
     .object({
       factions: z.array(z.enum(['heroes', 'villains'])).optional(),

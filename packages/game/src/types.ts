@@ -1,5 +1,7 @@
 export type Faction = 'heroes' | 'villains'
-export type SlotType = 'gear' | 'trait'
+/** Upgrade slots: gear (wrench icon), trait (brain), power (starburst). */
+export type SlotType = 'gear' | 'trait' | 'power'
+export const SLOT_TYPES: readonly SlotType[] = ['gear', 'trait', 'power']
 export type AttackKind = 'melee' | 'ranged' | 'heal' | 'special'
 export type StatusId =
   | 'bleed'
@@ -40,7 +42,9 @@ export interface Ability {
   /** After attacking, roll the same attack against each unit within `range` of the target. */
   splash?: { range: number }
   /** Effects on the unit itself when it uses the ability. */
-  self?: { heal?: number; energy?: number; statuses?: StatusGain[] }
+  self?: { heal?: number; healDice?: number; energy?: number; statuses?: StatusGain[] }
+  /** A heal that may target the unit itself (Medkit: "heal self or an ally"). */
+  targetsSelf?: boolean
   /** Does not trigger Counter. */
   noCounter?: boolean
   /** Printed on the card as a reminder (e.g. a keyword), not an action to use. */
@@ -69,6 +73,7 @@ export interface StatusGain {
 export interface CharacterSlots {
   gear: number
   trait: number
+  power: number
 }
 
 export interface Character {

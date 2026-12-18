@@ -8,7 +8,7 @@
     "energy": 6,
     "defense": 4,
     "keywords": ["LEADER", "META", "MEDIUM"],
-    "slots": { "gear": 1, "trait": 1 },
+    "slots": { "gear": 1, "trait": 1, "power": 0 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -41,15 +41,15 @@
     "energy": 5,
     "defense": 4,
     "keywords": ["TANK", "SUPER", "LARGE"],
-    "slots": { "gear": 0, "trait": 1 },
+    "slots": { "gear": 0, "trait": 1, "power": 2 },
     "abilities": [
       {
         "id": "basic-attack",
         "name": "BASIC ATTACK",
         "kind": "melee",
-        "dice": 1,
+        "dice": 2,
         "energy": 2,
-        "range": { "min": 0, "max": 2 }
+        "range": { "min": 0, "max": 1 }
       },
       {
         "id": "timber",
@@ -57,9 +57,9 @@
         "choose": { "status": "stunned", "count": 1 },
         "name": "TIMBER!",
         "kind": "melee",
-        "dice": 3,
+        "dice": 1,
         "energy": 4,
-        "range": { "min": 0, "max": 1 },
+        "range": { "min": 0, "max": 3 },
         "modifier": 1,
         "text": "EFFECTS ALL ENEMY UNITS IN RANGE. CHOOSE 1 TARGET TO GAIN STUNNED."
       }
@@ -76,7 +76,7 @@
     "energy": 6,
     "defense": 2,
     "keywords": ["HEALER", "COSMIC", "SMALL"],
-    "slots": { "gear": 1, "trait": 1 },
+    "slots": { "gear": 0, "trait": 1, "power": 1 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -91,9 +91,9 @@
         "id": "grace",
         "name": "GRACE",
         "kind": "heal",
-        "dice": 2,
+        "dice": 3,
         "energy": 4,
-        "range": { "min": 0, "max": 3 }
+        "range": { "min": 0, "max": 2 }
       }
     ],
     "passive": "WHEN YOU HEAL A UNIT, YOU MAY REMOVE 1 EFFECT TOKEN ON THAT UNIT.",
@@ -108,7 +108,7 @@
     "energy": 6,
     "defense": 4,
     "keywords": ["TACTICIAN", "SUPER", "MEDIUM"],
-    "slots": { "gear": 1, "trait": 1 },
+    "slots": { "gear": 0, "trait": 1, "power": 1 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -118,11 +118,16 @@
         "energy": 3,
         "range": { "min": 0, "max": 3 },
         "text": "TARGET GAINS 1 SLOW.",
-        "onHit": [{ "status": "slow", "count": 1 }]
+        "onHit": [
+          { "status": "slow", "count": 1 }
+        ]
       },
       {
         "id": "frozen-barrier",
-        "createTerrain": { "kind": "ice-wall", "breakable": 4 },
+        "createTerrain": {
+          "kind": "ice-wall",
+          "breakable": 4
+        },
         "name": "FROZEN BARRIER",
         "kind": "special",
         "dice": 0,
@@ -143,15 +148,15 @@
     "energy": 6,
     "defense": 4,
     "keywords": ["MORTAL", "BRUISER", "VIGILANTE", "SMALL"],
-    "slots": { "gear": 3, "trait": 2 },
+    "slots": { "gear": 3, "trait": 2, "power": 0 },
     "abilities": [
       {
         "id": "basic-attack",
         "name": "BASIC ATTACK",
         "kind": "melee",
-        "dice": 2,
-        "energy": 0,
-        "range": { "min": 0, "max": 0 },
+        "dice": 1,
+        "energy": 2,
+        "range": { "min": 0, "max": 1 },
         "modifier": 2,
         "text": "OPPONENT CANNOT AFFECT THIS ROLL."
       },
@@ -160,9 +165,9 @@
         "noCounter": true,
         "name": "KA-SHEH STRIKES",
         "kind": "melee",
-        "dice": 4,
-        "energy": 3,
-        "range": { "min": 0, "max": 0 },
+        "dice": 3,
+        "energy": 4,
+        "range": { "min": 0, "max": 1 },
         "modifier": -1,
         "text": "DOES NOT TRIGGER COUNTER. IF A CRIT IS ROLLED, ENEMY CANNOT SPEND SHIELD."
       }
@@ -179,7 +184,7 @@
     "energy": 5,
     "defense": 3,
     "keywords": ["SNIPER", "MORTAL", "SMALL"],
-    "slots": { "gear": 2, "trait": 1 },
+    "slots": { "gear": 2, "trait": 1, "power": 0 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -209,10 +214,10 @@
     "faction": "villains",
     "points": 125,
     "hp": 5,
-    "energy": 6,
+    "energy": 5,
     "defense": 4,
     "keywords": ["BRUISER", "SUPER", "MEDIUM"],
-    "slots": { "gear": 1, "trait": 1 },
+    "slots": { "gear": 0, "trait": 1, "power": 1 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -226,7 +231,11 @@
       },
       {
         "id": "heat-up",
-        "self": { "statuses": [{ "status": "heat", "count": 3 }] },
+        "self": {
+          "statuses": [
+            { "status": "heat", "count": 3 }
+          ]
+        },
         "name": "HEAT UP",
         "kind": "special",
         "dice": 0,
@@ -247,7 +256,7 @@
     "energy": 7,
     "defense": 3,
     "keywords": ["TACTICIAN", "COSMIC", "LARGE"],
-    "slots": { "gear": 1, "trait": 2 },
+    "slots": { "gear": 0, "trait": 2, "power": 1 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -262,12 +271,16 @@
       },
       {
         "id": "failed-subject",
-        "consume": { "kind": "corrupted" },
-        "blast": { "range": 2 },
+        "consume": {
+          "kind": "corrupted"
+        },
+        "blast": {
+          "range": 2
+        },
         "name": "FAILED SUBJECT",
         "kind": "special",
         "dice": 1,
-      "modifier": 2,
+        "modifier": 2,
         "energy": 3,
         "range": { "min": 0, "max": 0 },
         "text": "REMOVE 1 CORRUPTED UNIT FROM THE BOARD. DEAL 1 +2 TO ALL UNITS IN RANGE 2 OF THAT UNIT."
@@ -285,7 +298,7 @@
     "energy": 5,
     "defense": 4,
     "keywords": ["TANK", "SUPER", "LARGE"],
-    "slots": { "gear": 1, "trait": 1 },
+    "slots": { "gear": 0, "trait": 1, "power": 1 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -293,18 +306,20 @@
         "kind": "melee",
         "dice": 1,
         "energy": 2,
-        "range": { "min": 0, "max": 0 },
+        "range": { "min": 0, "max": 1 },
         "modifier": 2,
         "text": "TARGET GAINS +1 BLEED.",
-        "onHit": [{ "status": "bleed", "count": 1 }]
+        "onHit": [
+          { "status": "bleed", "count": 1 }
+        ]
       },
       {
         "id": "bloodlust",
         "name": "BLOODLUST",
         "kind": "melee",
-        "dice": 1,
+        "dice": 2,
         "energy": 2,
-        "range": { "min": 0, "max": 2 },
+        "range": { "min": 0, "max": 0 },
         "modifier": 1,
         "text": "ADD 1 FOR EACH BLEED ON THE TARGET."
       },
@@ -331,7 +346,7 @@
     "defense": 3,
     "keywords": ["SWARM", "COSMIC", "MEDIUM"],
     "copies": 3,
-    "slots": { "gear": 0, "trait": 0 },
+    "slots": { "gear": 0, "trait": 0, "power": 0 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -339,7 +354,7 @@
         "kind": "melee",
         "dice": 1,
         "energy": 1,
-        "range": { "min": 0, "max": 0 }
+        "range": { "min": 0, "max": 1 }
       }
     ],
     "passive": "THIS UNIT CANNOT BE EQUIPPED WHILE BUILDING TEAMS. WHEN THIS UNIT REACHES 0 HP, IT IS REMOVED FROM THE BOARD, NOT DOWNED.",
@@ -354,7 +369,7 @@
     "energy": 5,
     "defense": 4,
     "keywords": ["HEALER", "MORTAL", "VIGILANTE", "SMALL"],
-    "slots": { "gear": 2, "trait": 1 },
+    "slots": { "gear": 2, "trait": 1, "power": 0 },
     "abilities": [
       {
         "id": "basic-attack",
@@ -371,7 +386,7 @@
         "kind": "heal",
         "dice": 3,
         "energy": 3,
-        "range": { "min": 0, "max": 3 }
+        "range": { "min": 0, "max": 2 }
       }
     ],
     "passive": "IMMUNE: BLEED. ON SETUP, YOU MAY EQUIP ADRENALINE OR POISON FOR FREE. WHEN HEALING A UNIT, IF A CRIT IS ROLLED, HEAL YOURSELF FOR 1 HP.",
