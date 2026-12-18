@@ -3,6 +3,7 @@ import { computed, ref, toRaw } from 'vue'
 import {
   abilityNeedsTarget,
   abilityTargets,
+  consumeError,
   createTerrainSquares,
   terrainTargets,
   applyAction,
@@ -111,6 +112,17 @@ export const useGameStore = defineStore('game', () => {
       ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
       : [],
   )
+  /** Reuse: the Downed unit chosen to remove, before choosing who to heal. */
+  const consumePick = ref<string | null>(null)
+  /** Step 1 of Reuse: Downed units it could remove (with the reason if not). */
+  const consumeOptions = computed(() => {
+    const ab = targetingAbility.value
+    const u = selectedUnit.value
+    if (!game.value || !u || !ab?.consume || ab.kind !== 'heal' || consumePick.value) return []
+    return game.value.units
+      .filter((t) => t.downed && !t.removed)
+      .map((t) => ({ unitId: t.id, reason: consumeError(u, ab, t) }))
+  })
   /** Breakable terrain (Ice Walls) the targeting attack could hit instead of a unit. */
   const terrainOptions = computed(() =>
     game.value && targetingAbilityId.value
@@ -553,6 +565,7 @@ export const useGameStore = defineStore('game', () => {
   function cancelTargeting() {
     targetingAbilityId.value = null
     targetError.value = null
+    consumePick.value = null
   }
 
   /** Apply a roll still open for rerolls before the acting player does something else. */
@@ -572,7 +585,7 @@ export const useGameStore = defineStore('game', () => {
   /** Attack/heal abilities enter targeting mode; others are used right away. */
   function useAbility(ability: Ability) {
     if (!selectedUnitId.value) return
-    if (abilityNeedsTarget(ability) || ability.createTerrain) {
+    if (abilityNeedsTarget(ability) || ability.createTerrain || ability.removeTerrain) {
       const same = targetingAbilityId.value === ability.id
       cancelTargeting()
       if (!same) targetingAbilityId.value = ability.id
@@ -586,13 +599,30 @@ export const useGameStore = defineStore('game', () => {
   function chooseTarget(targetUnitId: string) {
     const abilityId = targetingAbilityId.value
     if (!abilityId || !selectedUnitId.value) return
+    // Reuse step 1: pick the Downed unit to remove.
+    if (consumeOptions.value.length) {
+      const pick = consumeOptions.value.find((o) => o.unitId === targetUnitId)
+      if (!pick) return
+      if (pick.reason) targetError.value = pick.reason
+      else {
+        consumePick.value = targetUnitId
+        targetError.value = null
+      }
+      return
+    }
     const option = targetOptions.value.find((o) => o.unitId === targetUnitId)
     if (option?.reason) {
       targetError.value = option.reason
       return
     }
     resolvePendingRoll()
-    const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetUnitId })
+    const res = dispatch({
+      type: 'useAbility',
+      unitId: selectedUnitId.value,
+      abilityId,
+      targetUnitId,
+      consumeUnitId: consumePick.value,
+    })
     if (res?.ok) cancelTargeting()
     else targetError.value = res?.error ?? null
   }
@@ -627,7 +657,9 @@ export const useGameStore = defineStore('game', () => {
       else targetError.value = res?.error ?? null
       return true
     }
-    const piece = (game.value.terrain ?? []).find((t) => t.x === x && t.y === y && t.breakable !== undefined)
+    const piece = (game.value.terrain ?? []).find(
+      (t) => t.x === x && t.y === y && (ability.removeTerrain || t.breakable !== undefined),
+    )
     if (piece) {
       chooseTerrainTarget(piece.id)
       return true
@@ -637,7 +669,8 @@ export const useGameStore = defineStore('game', () => {
 
   function targetStateFor(unitId: string): TargetState {
     if (!targetingAbilityId.value) return null
-    const option = targetOptions.value.find((o) => o.unitId === unitId)
+    const list = consumeOptions.value.length ? consumeOptions.value : targetOptions.value
+    const option = list.find((o) => o.unitId === unitId)
     if (!option) return null
     return option.reason ? 'invalid' : 'valid'
   }
@@ -707,6 +740,8 @@ export const useGameStore = defineStore('game', () => {
     cancelTargeting,
     chooseTarget,
     chooseTerrainTarget,
+    consumeOptions,
+    consumePick,
     targetSquare,
     terrainOptions,
     targetStateFor,

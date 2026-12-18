@@ -6,7 +6,7 @@ import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
 import { closeKeywordTips } from '../lib/keywordTips'
 import TargetPicker from './TargetPicker.vue'
-import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, formatRange, gameConstants } from '@astrum/game'
+import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, formatRange, gameConstants, resolveX } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
@@ -31,9 +31,12 @@ function formula(ab: Ability) {
   return diceFormula(ab.dice, ab.modifier ?? 0)
 }
 
-function rollLabel(ab: Ability) {
-  const spent = abilitySpentReason(props.unit, ab)
-  if (spent) return ab.exhaust ? 'Exhausted' : 'No uses left'
+function rollLabel(printed: Ability) {
+  const spent = abilitySpentReason(props.unit, printed)
+  if (spent) return printed.exhaust ? 'Exhausted' : 'No uses left'
+  // Nova Burst: X dice for X Energy, X = Heat.
+  const ab = resolveX(printed, props.unit)
+  if (printed.xFromStatus && ab.dice <= 0) return `Needs ${printed.xFromStatus} (X = ${printed.xFromStatus} tokens)`
   if (ab.area && ab.dice > 0) {
     return `Roll ${formula(ab)} vs all ${ab.area === 'enemies' ? 'enemies' : 'units'} in range · spend ${ab.energy} EN`
   }
@@ -41,18 +44,25 @@ function rollLabel(ab: Ability) {
     return ab.createTerrain ? 'Choosing square… (click to cancel)' : 'Choosing target… (click to cancel)'
   }
   if (ab.createTerrain) return `Choose a square · spend ${ab.energy} EN`
+  if (ab.removeTerrain) return `Choose terrain · spend ${ab.energy} EN`
+  if (ab.raise) return `Choose a Downed ally · spend ${ab.energy} EN`
+  if (ab.drain) return `Choose a bleeding enemy you damaged · spend ${ab.energy} EN`
   if (ab.consume && ab.dice <= 0) return `Choose a ${ab.consume.kind === 'downed' ? 'Downed' : 'Corrupted'} unit · spend ${ab.energy} EN`
   if (ab.dice <= 0) return `Use · spend ${ab.energy} EN`
   if (abilityNeedsTarget(ab)) {
     return store.targetingAbilityId === ab.id
       ? 'Choosing target… (click to cancel)'
-      : `Target & roll ${formula(ab)} · spend ${ab.energy} EN`
+      : ab.consume
+        ? `Remove a Downed unit, then heal ${formula(ab)} · spend ${ab.energy} EN`
+        : `Target & roll ${formula(ab)} · spend ${ab.energy} EN`
   }
   return `Roll ${formula(ab)} · spend ${ab.energy} EN`
 }
 
-function canAfford(ab: Ability) {
-  return myTurn.value && props.unit.energy >= ab.energy && !abilitySpentReason(props.unit, ab)
+function canAfford(printed: Ability) {
+  const ab = resolveX(printed, props.unit)
+  if (printed.xFromStatus && ab.dice <= 0) return false
+  return myTurn.value && props.unit.energy >= ab.energy && !abilitySpentReason(props.unit, printed)
 }
 
 function usageNote(ab: Ability) {

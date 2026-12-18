@@ -7,8 +7,10 @@ import { useGameStore } from '../stores/game'
 // whether it can be targeted and, if not, why (range, Line of Sight, Stealth...).
 const store = useGameStore()
 const ability = computed(() => store.targetingAbility)
+// Reuse picks the Downed unit to remove first, then who to heal.
+const removing = computed(() => store.consumeOptions.length > 0)
 const options = computed(() =>
-  [...store.targetOptions].sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason))),
+  [...(removing.value ? store.consumeOptions : store.targetOptions)].sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason))),
 )
 
 function unitName(id: string) {
@@ -19,7 +21,10 @@ function unitName(id: string) {
 
 function terrainLabel(id: string) {
   const t = store.game?.terrain?.find((x) => x.id === id)
-  return t ? `Ice Wall at ${t.x},${t.y} · ${t.breakable}/${t.maxBreakable} Breakable · Def 4` : id
+  if (!t) return id
+  return t.kind === 'ice-wall'
+    ? `Ice Wall at ${t.x},${t.y} · ${t.breakable}/${t.maxBreakable} Breakable · Def 4`
+    : `Terrain at ${t.x},${t.y}`
 }
 </script>
 
@@ -27,7 +32,8 @@ function terrainLabel(id: string) {
   <div v-if="ability" class="rounded border-2 border-[var(--color-banner)] bg-black/50 p-2">
     <div class="flex items-center justify-between gap-2">
       <p class="text-xs font-bold uppercase text-[var(--color-banner)]">
-        {{ ability.name }} · range {{ formatRange(ability) }} · choose a target
+        {{ ability.name }} · range {{ formatRange(ability) }} ·
+        {{ removing ? 'choose a Downed unit to remove' : ability.removeTerrain ? 'choose terrain to remove' : 'choose a target' }}
       </p>
       <button type="button" class="text-xs underline text-white/70" @click="store.cancelTargeting()">Cancel</button>
     </div>
