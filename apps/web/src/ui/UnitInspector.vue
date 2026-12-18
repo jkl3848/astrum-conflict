@@ -25,9 +25,19 @@ const derived = computed(() =>
 const myTurn = computed(() => store.canActWith(props.unit))
 /** Tokens chosen to spend on X-cost abilities (Nova Burst), by ability id. Default: all. */
 const xChoice = ref<Record<string, number>>({})
+/** Tokens available to spend (Nova Burst) or discard for a boost (Blaze's Basic Attack). */
+function xMax(ab: Ability): number {
+  if (ab.boostFromStatus) return props.unit.statuses[ab.boostFromStatus] ?? 0
+  return maxX(ab, props.unit)
+}
+function xStatus(ab: Ability) {
+  return ab.xFromStatus ?? ab.boostFromStatus
+}
 function chosenX(ab: Ability): number {
-  const max = maxX(ab, props.unit)
-  return Math.max(Math.min(xChoice.value[ab.id] ?? max, max), max > 0 ? 1 : 0)
+  const max = xMax(ab)
+  // Nova Burst defaults to all and needs at least 1; a boost defaults to 0.
+  const min = ab.boostFromStatus ? 0 : max > 0 ? 1 : 0
+  return Math.max(Math.min(xChoice.value[ab.id] ?? (ab.boostFromStatus ? 0 : max), max), min)
 }
 function stepX(ab: Ability, delta: number) {
   xChoice.value = { ...xChoice.value, [ab.id]: chosenX(ab) + delta }
@@ -85,7 +95,7 @@ function usageNote(ab: Ability) {
 }
 
 function useAbility(ab: Ability) {
-  store.useAbility(ab, ab.xFromStatus ? chosenX(ab) : undefined)
+  store.useAbility(ab, xStatus(ab) ? chosenX(ab) : undefined)
 }
 </script>
 
@@ -176,15 +186,22 @@ function useAbility(ab: Ability) {
           <span v-if="usageNote(ab)" class="ml-2 text-[10px] font-bold uppercase">{{ usageNote(ab) }}</span>
         </button>
         <div
-          v-if="ab.xFromStatus && !ab.passive && maxX(ab, unit) > 0"
+          v-if="xStatus(ab) && !ab.passive && xMax(ab) > 0"
           class="mt-1 flex items-center gap-2 text-xs"
           data-testid="x-picker"
         >
-          <span class="uppercase text-white/70">{{ ab.xFromStatus }} to spend</span>
-          <button type="button" class="comic-btn !px-2 !py-0" :disabled="chosenX(ab) <= 1" @click="stepX(ab, -1)">−</button>
+          <span class="uppercase text-white/70">
+            {{ xStatus(ab) }} to {{ ab.boostFromStatus ? 'discard (+1 each)' : 'spend' }}
+          </span>
+          <button
+            type="button"
+            class="comic-btn !px-2 !py-0"
+            :disabled="chosenX(ab) <= (ab.boostFromStatus ? 0 : 1)"
+            @click="stepX(ab, -1)"
+          >−</button>
           <span class="w-5 text-center font-bold">{{ chosenX(ab) }}</span>
-          <button type="button" class="comic-btn !px-2 !py-0" :disabled="chosenX(ab) >= maxX(ab, unit)" @click="stepX(ab, 1)">+</button>
-          <span class="text-white/50">of {{ maxX(ab, unit) }}</span>
+          <button type="button" class="comic-btn !px-2 !py-0" :disabled="chosenX(ab) >= xMax(ab)" @click="stepX(ab, 1)">+</button>
+          <span class="text-white/50">of {{ xMax(ab) }}</span>
         </div>
         </template>
       </div>

@@ -112,6 +112,8 @@ export const useGameStore = defineStore('game', () => {
       ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
       : [],
   )
+  /** Tokens to spend/discard for the ability being targeted (Blaze's Heat boost). */
+  const targetingX = ref<number | null>(null)
   /** Reuse: the Downed unit chosen to remove, before choosing who to heal. */
   const consumePick = ref<string | null>(null)
   /** Step 1 of Reuse: Downed units it could remove (with the reason if not). */
@@ -566,6 +568,7 @@ export const useGameStore = defineStore('game', () => {
     targetingAbilityId.value = null
     targetError.value = null
     consumePick.value = null
+    targetingX.value = null
   }
 
   /** Apply a roll still open for rerolls before the acting player does something else. */
@@ -583,13 +586,19 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /** Attack/heal abilities enter targeting mode; others are used right away. */
-  /** `x`: status tokens to spend on an X-cost ability (Nova Burst: Heat). */
+  /**
+   * `x`: status tokens to spend on an X-cost ability (Nova Burst: Heat) or to discard for a
+   * boost (Blaze's Basic Attack: Heat).
+   */
   function useAbility(ability: Ability, x?: number) {
     if (!selectedUnitId.value) return
     if (abilityNeedsTarget(ability) || ability.createTerrain || ability.removeTerrain) {
       const same = targetingAbilityId.value === ability.id
       cancelTargeting()
-      if (!same) targetingAbilityId.value = ability.id
+      if (!same) {
+        targetingAbilityId.value = ability.id
+        targetingX.value = x ?? null
+      }
       return
     }
     cancelTargeting()
@@ -623,6 +632,7 @@ export const useGameStore = defineStore('game', () => {
       abilityId,
       targetUnitId,
       consumeUnitId: consumePick.value,
+      x: targetingX.value,
     })
     if (res?.ok) cancelTargeting()
     else targetError.value = res?.error ?? null
@@ -639,7 +649,13 @@ export const useGameStore = defineStore('game', () => {
       return
     }
     resolvePendingRoll()
-    const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetTerrainId: terrainId })
+    const res = dispatch({
+      type: 'useAbility',
+      unitId: selectedUnitId.value,
+      abilityId,
+      targetTerrainId: terrainId,
+      x: targetingX.value,
+    })
     if (res?.ok) cancelTargeting()
     else targetError.value = res?.error ?? null
   }
@@ -680,9 +696,12 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'rerollDice', indices })
   }
 
-  /** `chosenUnitId`: who gains a `choose` status (Timber!) when several targets were hit. */
-  function applyRoll(chosenUnitId?: string) {
-    dispatch({ type: 'resolveRoll', chosenUnitId: chosenUnitId ?? null })
+  /**
+   * `chosenUnitId`: who gains a `choose` status (Timber!) when several targets were hit.
+   * `removeStatus`: a token Divinity removes from the unit she heals.
+   */
+  function applyRoll(chosenUnitId?: string | null, removeStatus?: StatusId | null) {
+    dispatch({ type: 'resolveRoll', chosenUnitId: chosenUnitId ?? null, removeStatus: removeStatus ?? null })
   }
 
   function defend() {

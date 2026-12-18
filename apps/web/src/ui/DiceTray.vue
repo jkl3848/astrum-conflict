@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { chooseCandidates, gameConstants, getCharacter } from '@astrum/game'
+import { chooseCandidates, gameConstants, getCharacter, type StatusId } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 
 const store = useGameStore()
@@ -19,6 +19,12 @@ const nameOf = (id: string) => {
 const multi = computed(() => (roll.value?.targets?.length ?? 0) > 1)
 /** Hit targets the attacker may give the `choose` status to (Timber!). */
 const choices = computed(() => (store.game && pending.value ? chooseCandidates(store.game, roll.value) : []))
+/** Divinity's heal: status tokens on the healed unit she may remove one of. */
+const cleanseOptions = computed(() => {
+  if (!pending.value || !roll.value?.cleanse) return []
+  const t = store.game?.units.find((u) => u.id === roll.value?.targetUnitId)
+  return t ? (Object.keys(t.statuses) as StatusId[]) : []
+})
 
 /** Dice picked for a reroll (indices into roll.faces). */
 const picked = ref<number[]>([])
@@ -119,6 +125,13 @@ function reroll() {
           class="comic-btn !py-1 !px-3 text-sm"
           @click="store.applyRoll(id)"
         >Apply · {{ roll.choose!.status }} → {{ nameOf(id) }}</button>
+        <button
+          v-for="st in cleanseOptions"
+          :key="st"
+          type="button"
+          class="comic-btn !py-1 !px-3 text-sm"
+          @click="store.applyRoll(null, st)"
+        >Heal · remove 1 {{ st }}</button>
       </div>
       <p v-if="pending" class="mt-1 text-[11px] text-white/50">
         Click dice to pick rerolls. Moving or ending the activation applies the result.
