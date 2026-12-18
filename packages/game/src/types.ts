@@ -65,7 +65,10 @@ export interface Ability {
   drain?: boolean
   /** Remove 1 terrain piece within `range` (Smash). */
   removeTerrain?: { range: number }
-  /** Dice and Energy cost are X = this unit's tokens of this status (Nova Burst: Heat). */
+  /**
+   * X-cost ability (Nova Burst): the player spends X tokens of this status (1 to all of
+   * them) and the ability rolls X dice for X Energy.
+   */
   xFromStatus?: StatusId
   /** Roll the ability's dice against every unit within `range` of the consumed unit. */
   blast?: { range: number }

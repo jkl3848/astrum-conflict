@@ -583,7 +583,8 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /** Attack/heal abilities enter targeting mode; others are used right away. */
-  function useAbility(ability: Ability) {
+  /** `x`: status tokens to spend on an X-cost ability (Nova Burst: Heat). */
+  function useAbility(ability: Ability, x?: number) {
     if (!selectedUnitId.value) return
     if (abilityNeedsTarget(ability) || ability.createTerrain || ability.removeTerrain) {
       const same = targetingAbilityId.value === ability.id
@@ -593,7 +594,7 @@ export const useGameStore = defineStore('game', () => {
     }
     cancelTargeting()
     resolvePendingRoll()
-    dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id })
+    dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id, x: x ?? null })
   }
 
   function chooseTarget(targetUnitId: string) {

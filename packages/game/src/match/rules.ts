@@ -120,11 +120,20 @@ export function consumesTarget(ability: Ability): boolean {
   return Boolean(ability.consume) && ability.kind !== 'heal'
 }
 
-/** An ability whose dice and Energy are X = a status count (Nova Burst), resolved for `u`. */
-export function resolveX(ability: Ability, u: Pick<UnitState, 'statuses'>): Ability {
+/** Most status tokens an X-cost ability (Nova Burst) can spend: all the unit has. */
+export function maxX(ability: Ability, u: Pick<UnitState, 'statuses'>): number {
+  return ability.xFromStatus ? (u.statuses[ability.xFromStatus] ?? 0) : 0
+}
+
+/**
+ * An X-cost ability (Nova Burst) resolved for spending `x` tokens (default: all of them):
+ * X dice for X Energy. `x` is clamped to what the unit has.
+ */
+export function resolveX(ability: Ability, u: Pick<UnitState, 'statuses'>, x?: number | null): Ability {
   if (!ability.xFromStatus) return ability
-  const x = u.statuses[ability.xFromStatus] ?? 0
-  return { ...ability, dice: x, energy: x }
+  const max = maxX(ability, u)
+  const n = Math.max(0, Math.min(max, x ?? max))
+  return { ...ability, dice: n, energy: n }
 }
 
 /** Single-target attacks can also target Breakable terrain (an Ice Wall). */

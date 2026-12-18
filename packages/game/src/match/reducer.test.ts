@@ -1567,15 +1567,20 @@ describe('Rally, Revive, Reuse, Drain, Smash and Nova Burst', () => {
     expect(unit(s, EAGLE).energy).toBe(3)
   })
 
-  it('Nova Burst rolls X dice for X Energy against every unit in range, X = Heat', () => {
+  it('Nova Burst spends X Heat (chosen) to roll X dice for X Energy against every unit in range', () => {
     let s = ok(playing(), { type: 'endActivation', unitId: EAGLE })
     s = patchUnit(placeAt(s, [WOLFFE, 9, 9], [BLAZE, 10, 9]), BLAZE, { upgradeIds: ['nova-burst'] })
     expect(apply(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst' }).error).toMatch(/heat/)
-    s = patchUnit(s, BLAZE, { statuses: { heat: 3 } })
+    s = patchUnit(s, BLAZE, { statuses: { heat: 4 } })
+    expect(apply(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst', x: 5 }).error).toMatch(/1 to 4/)
     const before = unit(s, BLAZE).energy
-    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst' }, six(3))
-    expect(s.lastRoll?.faces).toHaveLength(3)
+    const two = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst', x: 2 }, six(2))
+    expect(two.lastRoll?.faces).toHaveLength(2)
+    expect(unit(two, BLAZE)).toMatchObject({ energy: before - 2, statuses: { heat: 2 } })
+    s = patchUnit(s, BLAZE, { energy: 9 })
+    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst' }, six(4))
+    expect(s.lastRoll?.faces).toHaveLength(4)
     expect(s.lastRoll?.targets?.map((t) => t.unitId)).toEqual([WOLFFE])
-    expect(unit(s, BLAZE).energy).toBe(before - 3)
+    expect(unit(s, BLAZE).statuses.heat).toBeUndefined()
   })
 })

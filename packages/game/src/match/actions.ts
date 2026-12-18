@@ -52,6 +52,8 @@ export type MatchAction =
       targetSquare?: { x: number; y: number } | null
       /** Reuse: the Downed unit removed before healing `targetUnitId`. */
       consumeUnitId?: string | null
+      /** X-cost abilities (Nova Burst): how many status tokens to spend. Default: all. */
+      x?: number | null
     }
   /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
   | { type: 'rerollDice'; indices: number[] }

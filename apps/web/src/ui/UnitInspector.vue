@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { deriveUnitStats, getCharacter, getUpgrade, type Ability, type UnitState } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
 import { closeKeywordTips } from '../lib/keywordTips'
 import TargetPicker from './TargetPicker.vue'
-import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, formatRange, gameConstants, resolveX } from '@astrum/game'
+import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, formatRange, gameConstants, maxX, resolveX } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
@@ -23,6 +23,15 @@ const derived = computed(() =>
   character.value ? deriveUnitStats(character.value, upgrades.value) : null,
 )
 const myTurn = computed(() => store.canActWith(props.unit))
+/** Tokens chosen to spend on X-cost abilities (Nova Burst), by ability id. Default: all. */
+const xChoice = ref<Record<string, number>>({})
+function chosenX(ab: Ability): number {
+  const max = maxX(ab, props.unit)
+  return Math.max(Math.min(xChoice.value[ab.id] ?? max, max), max > 0 ? 1 : 0)
+}
+function stepX(ab: Ability, delta: number) {
+  xChoice.value = { ...xChoice.value, [ab.id]: chosenX(ab) + delta }
+}
 
 // Don't leave a keyword tooltip floating over a different unit's card.
 watch(() => props.unit.id, closeKeywordTips)
@@ -35,8 +44,11 @@ function rollLabel(printed: Ability) {
   const spent = abilitySpentReason(props.unit, printed)
   if (spent) return printed.exhaust ? 'Exhausted' : 'No uses left'
   // Nova Burst: X dice for X Energy, X = Heat.
-  const ab = resolveX(printed, props.unit)
-  if (printed.xFromStatus && ab.dice <= 0) return `Needs ${printed.xFromStatus} (X = ${printed.xFromStatus} tokens)`
+  const ab = resolveX(printed, props.unit, chosenX(printed))
+  if (printed.xFromStatus && ab.dice <= 0) return `Needs ${printed.xFromStatus} (X = ${printed.xFromStatus} spent)`
+  if (printed.xFromStatus) {
+    return `Spend ${ab.dice} ${printed.xFromStatus} · roll ${formula(ab)} vs all units in range · spend ${ab.energy} EN`
+  }
   if (ab.area && ab.dice > 0) {
     return `Roll ${formula(ab)} vs all ${ab.area === 'enemies' ? 'enemies' : 'units'} in range · spend ${ab.energy} EN`
   }
@@ -60,7 +72,7 @@ function rollLabel(printed: Ability) {
 }
 
 function canAfford(printed: Ability) {
-  const ab = resolveX(printed, props.unit)
+  const ab = resolveX(printed, props.unit, chosenX(printed))
   if (printed.xFromStatus && ab.dice <= 0) return false
   return myTurn.value && props.unit.energy >= ab.energy && !abilitySpentReason(props.unit, printed)
 }
@@ -73,7 +85,7 @@ function usageNote(ab: Ability) {
 }
 
 function useAbility(ab: Ability) {
-  store.useAbility(ab)
+  store.useAbility(ab, ab.xFromStatus ? chosenX(ab) : undefined)
 }
 </script>
 
@@ -163,6 +175,17 @@ function useAbility(ab: Ability) {
           </div>
           <span v-if="usageNote(ab)" class="ml-2 text-[10px] font-bold uppercase">{{ usageNote(ab) }}</span>
         </button>
+        <div
+          v-if="ab.xFromStatus && !ab.passive && maxX(ab, unit) > 0"
+          class="mt-1 flex items-center gap-2 text-xs"
+          data-testid="x-picker"
+        >
+          <span class="uppercase text-white/70">{{ ab.xFromStatus }} to spend</span>
+          <button type="button" class="comic-btn !px-2 !py-0" :disabled="chosenX(ab) <= 1" @click="stepX(ab, -1)">−</button>
+          <span class="w-5 text-center font-bold">{{ chosenX(ab) }}</span>
+          <button type="button" class="comic-btn !px-2 !py-0" :disabled="chosenX(ab) >= maxX(ab, unit)" @click="stepX(ab, 1)">+</button>
+          <span class="text-white/50">of {{ maxX(ab, unit) }}</span>
+        </div>
         </template>
       </div>
 

@@ -23,6 +23,7 @@ import {
   CORRUPTED_ID,
   abilityNeedsTarget,
   consumesTarget,
+  maxX,
   resolveX,
   abilitySpentReason,
   freeMovementFor,
@@ -261,6 +262,7 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
         terrainId: action.targetTerrainId ?? null,
         square: action.targetSquare ?? null,
         consumeUnitId: action.consumeUnitId ?? null,
+        x: action.x ?? null,
       })
     case 'rerollDice':
       return rerollDice(tx, action.indices)
@@ -716,7 +718,12 @@ function useAbility(
   unitId: string,
   abilityId: string,
   targetUnitId: string | null,
-  extra: { terrainId: string | null; square: { x: number; y: number } | null; consumeUnitId: string | null },
+  extra: {
+    terrainId: string | null
+    square: { x: number; y: number } | null
+    consumeUnitId: string | null
+    x: number | null
+  },
 ): HandlerResult {
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
@@ -828,16 +835,25 @@ function resolveAbility(
     terrainId?: string | null
     square?: { x: number; y: number } | null
     consumeUnitId?: string | null
+    /** X for an X-cost ability (Nova Burst): status tokens to spend. */
+    x?: number | null
   } = {},
 ): HandlerResult {
   const s = tx.s
   if (ability.xFromStatus && !opts.untargeted) {
-    ability = resolveX(ability, u)
-    if (ability.dice <= 0) {
+    const max = maxX(ability, u)
+    const x = opts.x ?? max
+    if (max <= 0) {
       const msg = `${ability.name} needs at least 1 ${ability.xFromStatus} token.`
       log(tx, msg)
       return msg
     }
+    if (!Number.isInteger(x) || x < 1 || x > max) {
+      const msg = `Spend 1 to ${max} ${ability.xFromStatus} on ${ability.name}.`
+      log(tx, msg)
+      return msg
+    }
+    ability = resolveX(ability, u, x)
   }
   if (!canActWith(s, u)) {
     if (u.seat !== s.activeSeat) log(tx, `It is ${s.activeSeat}'s activation.`)
@@ -918,6 +934,13 @@ function resolveAbility(
     }
   }
   spendActionEnergy(tx, u, ability.energy)
+  // Nova Burst: the X Heat tokens are spent.
+  if (ability.xFromStatus && !opts.untargeted) {
+    const left = (u.statuses[ability.xFromStatus] ?? 0) - ability.dice
+    if (left > 0) u.statuses[ability.xFromStatus] = left
+    else delete u.statuses[ability.xFromStatus]
+    log(tx, `${charName(u)} spends ${ability.dice} ${ability.xFromStatus}.`)
+  }
   if (!opts.untargeted) {
     // Usage:X / Exhaust (rules 15-keywords).
     if (ability.exhaust) u.exhausted = [...u.exhausted, ability.id]
