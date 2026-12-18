@@ -197,7 +197,8 @@
           "text": "REMOVE A DOWNED UNIT IN RANGE 1. ADD 1 CORRUPTED UNIT IN ITS PLACE.",
           "consume": {
             "kind": "downed",
-            "range": 1
+            "range": 1,
+            "corrupt": true
           }
         }
       }
@@ -232,7 +233,21 @@
     "text": "AFTER DAMAGING A TARGET, IF THE TARGET HAS BLEED, YOU MAY REMOVE ALL BLEED FROM THE TARGET TO HEAL SELF FOR [1]+1.",
     "effects": [
       {
-        "type": "text"
+        "type": "grantAbility",
+        "ability": {
+          "id": "drain",
+          "name": "DRAIN",
+          "kind": "special",
+          "dice": 0,
+          "energy": 0,
+          "range": { "min": 0, "max": 7 },
+          "text": "AFTER DAMAGING A TARGET, IF THE TARGET HAS BLEED, YOU MAY REMOVE ALL BLEED FROM THE TARGET TO HEAL SELF FOR [1]+1.",
+          "drain": true,
+          "self": {
+            "healDice": 1,
+            "healModifier": 1
+          }
+        }
       }
     ],
     "attackLine": {
@@ -554,7 +569,18 @@
     "text": "DEAL DAMAGE TO ALL UNITS IN RANGE. X = NUMBER OF HEAT.",
     "effects": [
       {
-        "type": "text"
+        "type": "grantAbility",
+        "ability": {
+          "id": "nova-burst",
+          "name": "NOVA BURST",
+          "kind": "ranged",
+          "dice": 0,
+          "energy": 0,
+          "range": { "min": 0, "max": 3 },
+          "text": "DEAL DAMAGE TO ALL UNITS IN RANGE. X = NUMBER OF HEAT.",
+          "area": "all",
+          "xFromStatus": "heat"
+        }
       }
     ],
     "attackLine": {
@@ -664,7 +690,20 @@
     "text": "RAISE A DOWNED ALLY IN RANGE 1 TO 1 HP. EXHAUST",
     "effects": [
       {
-        "type": "text"
+        "type": "grantAbility",
+        "ability": {
+          "id": "rally",
+          "name": "RALLY",
+          "kind": "special",
+          "dice": 0,
+          "energy": 3,
+          "range": { "min": 0, "max": 1 },
+          "text": "RAISE A DOWNED ALLY IN RANGE 1 TO 1 HP. EXHAUST",
+          "exhaust": true,
+          "raise": {
+            "hp": 1
+          }
+        }
       }
     ],
     "attackLine": {
@@ -734,7 +773,20 @@
     "text": "REMOVE A DOWNED UNIT WITHIN RANGE 1, THEN HEAL A UNIT FOR 3",
     "effects": [
       {
-        "type": "text"
+        "type": "grantAbility",
+        "ability": {
+          "id": "reuse",
+          "name": "REUSE",
+          "kind": "heal",
+          "dice": 3,
+          "energy": 2,
+          "range": { "min": 0, "max": 3 },
+          "text": "REMOVE A DOWNED UNIT WITHIN RANGE 1, THEN HEAL A UNIT FOR 3",
+          "consume": {
+            "kind": "downed",
+            "range": 1
+          }
+        }
       }
     ],
     "attackLine": {
@@ -791,7 +843,20 @@
     "text": "RAISE A DOWNED ALLY IN RANGE 1. THAT UNIT HEALS A MAX OF 4 HP. EXHAUST",
     "effects": [
       {
-        "type": "text"
+        "type": "grantAbility",
+        "ability": {
+          "id": "revive",
+          "name": "REVIVE",
+          "kind": "special",
+          "dice": 0,
+          "energy": 5,
+          "range": { "min": 0, "max": 1 },
+          "text": "RAISE A DOWNED ALLY IN RANGE 1. THAT UNIT HEALS A MAX OF 4 HP. EXHAUST",
+          "exhaust": true,
+          "raise": {
+            "hp": 4
+          }
+        }
       }
     ],
     "attackLine": {
@@ -992,7 +1057,19 @@
     "text": "REMOVE 1 TERRAIN IN RANGE 1.",
     "effects": [
       {
-        "type": "text"
+        "type": "grantAbility",
+        "ability": {
+          "id": "smash",
+          "name": "SMASH",
+          "kind": "special",
+          "dice": 0,
+          "energy": 3,
+          "range": { "min": 0, "max": 1 },
+          "text": "REMOVE 1 TERRAIN IN RANGE 1.",
+          "removeTerrain": {
+            "range": 1
+          }
+        }
       }
     ],
     "attackLine": {

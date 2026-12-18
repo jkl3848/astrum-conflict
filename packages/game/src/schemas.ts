@@ -31,6 +31,7 @@ export const abilitySchema = z.object({
     .object({
       heal: z.number().int().min(1).optional(),
       healDice: z.number().int().min(1).optional(),
+      healModifier: z.number().int().optional(),
       energy: z.number().int().min(1).optional(),
       statuses: z.array(statusGainSchema).optional(),
     })
@@ -40,8 +41,16 @@ export const abilitySchema = z.object({
   passive: z.boolean().optional(),
   corruptOnDown: z.boolean().optional(),
   consume: z
-    .object({ kind: z.enum(['corrupted', 'downed']), range: z.number().int().min(0).optional() })
+    .object({
+      kind: z.enum(['corrupted', 'downed']),
+      range: z.number().int().min(0).optional(),
+      corrupt: z.boolean().optional(),
+    })
     .optional(),
+  raise: z.object({ hp: z.number().int().min(1) }).optional(),
+  drain: z.boolean().optional(),
+  removeTerrain: z.object({ range: z.number().int().min(0) }).optional(),
+  xFromStatus: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']).optional(),
   blast: z.object({ range: z.number().int().min(0) }).optional(),
   createTerrain: z.object({ kind: z.enum(['ice-wall']), breakable: z.number().int().min(1) }).optional(),
 })

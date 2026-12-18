@@ -22,6 +22,8 @@ import {
 import {
   CORRUPTED_ID,
   abilityNeedsTarget,
+  consumesTarget,
+  resolveX,
   abilitySpentReason,
   freeMovementFor,
   rangeBetween,
@@ -34,6 +36,7 @@ import {
   canPlayEpicNow,
   canStart,
   chooseCandidates,
+  consumeError,
   corruptedCount,
   createTerrainError,
   effectiveDefense,
@@ -257,6 +260,7 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return useAbility(tx, action.unitId, action.abilityId, action.targetUnitId ?? null, {
         terrainId: action.targetTerrainId ?? null,
         square: action.targetSquare ?? null,
+        consumeUnitId: action.consumeUnitId ?? null,
       })
     case 'rerollDice':
       return rerollDice(tx, action.indices)
@@ -712,7 +716,7 @@ function useAbility(
   unitId: string,
   abilityId: string,
   targetUnitId: string | null,
-  extra: { terrainId: string | null; square: { x: number; y: number } | null },
+  extra: { terrainId: string | null; square: { x: number; y: number } | null; consumeUnitId: string | null },
 ): HandlerResult {
   const u = findUnit(tx.s, unitId)
   if (!u) return 'Unknown unit.'
@@ -795,10 +799,11 @@ function applySelfEffects(tx: Tx, u: UnitState, ability: Ability) {
   }
   if (self.healDice) {
     const faces = rollD6(self.healDice, tx.ctx.rng)
-    const healed = resolveHealDice({ faces, constants: gameConstants })
+    const mod = self.healModifier ?? 0
+    const healed = resolveHealDice({ faces: faces.map((f) => f + mod), constants: gameConstants })
     const before = u.hp
     u.hp = Math.min(u.maxHp, u.hp + healed)
-    log(tx, `${ability.name} heal ${self.healDice}d6: [${faces.join(', ')}] → ${charName(u)} heals ${u.hp - before} (${u.hp}/${u.maxHp} HP).`)
+    log(tx, `${ability.name} heal ${diceFormula(self.healDice, mod)}: [${faces.join(', ')}] → ${charName(u)} heals ${u.hp - before} (${u.hp}/${u.maxHp} HP).`)
     tx.events.push({ type: 'unitHealed', unitId: u.id, sourceUnitId: u.id, amount: u.hp - before, hp: u.hp })
   }
   if (self.energy) {
@@ -822,9 +827,18 @@ function resolveAbility(
     untargeted?: boolean
     terrainId?: string | null
     square?: { x: number; y: number } | null
+    consumeUnitId?: string | null
   } = {},
 ): HandlerResult {
   const s = tx.s
+  if (ability.xFromStatus && !opts.untargeted) {
+    ability = resolveX(ability, u)
+    if (ability.dice <= 0) {
+      const msg = `${ability.name} needs at least 1 ${ability.xFromStatus} token.`
+      log(tx, msg)
+      return msg
+    }
+  }
   if (!canActWith(s, u)) {
     if (u.seat !== s.activeSeat) log(tx, `It is ${s.activeSeat}'s activation.`)
     else if (s.activation && s.activation.unitId !== u.id) log(tx, 'Finish this activation first — one unit per turn.')
@@ -852,6 +866,10 @@ function resolveAbility(
       log(tx, reason)
       return reason
     }
+  } else if (!opts.untargeted && ability.removeTerrain && !opts.terrainId) {
+    const msg = `Choose terrain for ${ability.name}.`
+    log(tx, msg)
+    return msg
   } else if (!opts.untargeted && opts.terrainId) {
     terrainTarget = (s.terrain ?? []).find((t) => t.id === opts.terrainId) ?? null
     const reason = terrainTargetingError(s, u, ability, terrainTarget)
@@ -859,14 +877,14 @@ function resolveAbility(
       log(tx, reason)
       return reason
     }
-  } else if (!opts.untargeted && ability.consume) {
+  } else if (!opts.untargeted && consumesTarget(ability)) {
     consumed = findUnit(s, targetUnitId)
     const reason = consumed ? targetingError(s, u, ability, consumed) : `Choose a target for ${ability.name}.`
     if (reason) {
       log(tx, reason)
       return reason
     }
-    if (ability.consume.kind === 'downed') {
+    if (ability.consume!.corrupt) {
       const { onBoard, max } = corruptedCount(s, u.seat)
       if (onBoard >= max) {
         const msg = `All ${max} Corrupted units are already on the board.`
@@ -889,6 +907,15 @@ function resolveAbility(
       return reason
     }
     targets = [target!]
+    // Reuse: also remove a Downed unit before healing.
+    if (ability.consume) {
+      consumed = findUnit(s, opts.consumeUnitId ?? null)
+      const why = consumed ? consumeError(u, ability, consumed) : `Choose a Downed unit for ${ability.name} to remove.`
+      if (why) {
+        log(tx, why)
+        return why
+      }
+    }
   }
   spendActionEnergy(tx, u, ability.energy)
   if (!opts.untargeted) {
@@ -905,7 +932,7 @@ function resolveAbility(
   if (consumed) {
     const at = { ...consumed.pos }
     removeFromBoard(tx, consumed, `${charName(u)} uses ${ability.name}: ${charName(consumed)} is removed from the board.`)
-    if (ability.consume!.kind === 'downed') spawnCorrupted(tx, u.seat, at)
+    if (ability.consume!.corrupt) spawnCorrupted(tx, u.seat, at)
     if (ability.blast) {
       targets = s.units.filter(
         (o) => !o.downed && !o.statuses.stealth && rangeBetween(at, o.pos) <= ability.blast!.range,
@@ -913,6 +940,26 @@ function resolveAbility(
     }
   }
   if (ability.createTerrain && opts.square) createTerrain(tx, u, ability, opts.square)
+  if (ability.removeTerrain && terrainTarget) {
+    dropFliersOff(s, terrainTarget)
+    s.terrain = (s.terrain ?? []).filter((t) => t.id !== terrainTarget!.id)
+    log(tx, `${charName(u)} uses ${ability.name}: the ${terrainName(terrainTarget)} at ${terrainTarget.x},${terrainTarget.y} is removed.`)
+    terrainTarget = null
+  }
+  if (ability.raise && targets[0]) {
+    const t = targets[0]
+    t.downed = false
+    t.hp = Math.min(t.maxHp, ability.raise.hp)
+    log(tx, `${charName(u)} uses ${ability.name}: ${charName(t)} is raised to ${t.hp} HP.`)
+    tx.events.push({ type: 'unitHealed', unitId: t.id, sourceUnitId: u.id, amount: t.hp, hp: t.hp })
+    targets = []
+  }
+  if (ability.drain && targets[0]) {
+    const t = targets[0]
+    log(tx, `${charName(u)} uses ${ability.name}: ${charName(t)} loses ${t.statuses.bleed} Bleed.`)
+    delete t.statuses.bleed
+    targets = []
+  }
   if (!opts.untargeted) applySelfEffects(tx, u, ability)
   const modifier = ability.modifier ?? 0
   const formula = diceFormula(ability.dice, modifier)
@@ -1060,6 +1107,9 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
     if (!target || target.downed) continue
     const dealt = Math.min(target.hp, t.damage)
     target.hp -= dealt
+    if (dealt > 0 && s.activation && s.activation.unitId === roll.unitId) {
+      s.activation.damaged = [...(s.activation.damaged ?? []), target.id]
+    }
     log(
       tx,
       dealt

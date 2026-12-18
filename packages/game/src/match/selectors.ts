@@ -5,6 +5,7 @@ import { buildingAt, buildingWallKeys, cellKey, MAP_SIZE, type SeatId, type Terr
 import {
   abilityNeedsTarget,
   canTargetTerrain,
+  consumesTarget,
   corruptedDefenseAura,
   formatRange,
   freeMovementFor,
@@ -182,8 +183,26 @@ export function targetingError(
 ): string | null {
   if (!target) return 'Choose a target.'
   const name = getCharacter(target.characterId)?.name ?? target.characterId
-  if (ability.consume) return consumeError(attacker, ability, target)
+  if (consumesTarget(ability)) return consumeError(attacker, ability, target)
+  if (ability.raise) {
+    if (target.removed) return `${name} is not on the board.`
+    if (!target.downed) return `${ability.name} needs a Downed ally.`
+    if (target.seat !== attacker.seat) return `${ability.name} can only raise an ally.`
+    const r = rangeBetween(attacker.pos, target.pos)
+    if (r < ability.range.min || r > ability.range.max) {
+      return `${name} is out of range (range ${r}; ${ability.name} reaches ${formatRange(ability)}).`
+    }
+    return null
+  }
   if (target.downed) return `${name} is Downed.`
+  if (ability.drain) {
+    if (target.seat === attacker.seat) return `${ability.name} needs an enemy.`
+    if (!target.statuses.bleed) return `${name} has no Bleed.`
+    if (!state.activation || state.activation.unitId !== attacker.id || !state.activation.damaged?.includes(target.id)) {
+      return `${ability.name} needs a target this unit damaged this activation.`
+    }
+    return null
+  }
   if (target.id === attacker.id) return ability.targetsSelf && ability.kind === 'heal' ? null : 'A unit cannot target itself.'
   const isHeal = ability.kind === 'heal'
   if (!isHeal && target.statuses.stealth) return `${name} has Stealth and cannot be targeted by attacks.`
@@ -217,13 +236,13 @@ export function abilityTargets(state: MatchState, unitId: string | null | undefi
       (t) =>
         (t.id !== u.id || ability.targetsSelf) &&
         !t.removed &&
-        (ability.consume?.kind === 'downed' ? t.downed : !t.downed),
+        ((consumesTarget(ability) && ability.consume?.kind === 'downed') || ability.raise ? t.downed : !t.downed),
     )
     .map((t) => ({ unitId: t.id, reason: targetingError(state, u, ability, t) }))
 }
 
 /** Why `target` cannot be removed by a consume ability (Failed Subject, Consume, Corruption). */
-function consumeError(u: UnitState, ability: Ability, target: UnitState): string | null {
+export function consumeError(u: UnitState, ability: Ability, target: UnitState): string | null {
   const consume = ability.consume!
   const name = getCharacter(target.characterId)?.name ?? target.characterId
   if (target.removed) return `${name} is not on the board.`
@@ -267,6 +286,12 @@ export function terrainTargetingError(
   piece: TerrainPiece | null | undefined,
 ): string | null {
   if (!piece) return 'Choose a target.'
+  if (ability.removeTerrain) {
+    const r = rangeBetween(attacker.pos, { x: piece.x, y: piece.y })
+    return r > ability.removeTerrain.range
+      ? `That terrain is out of range (range ${r}; ${ability.name} reaches range ${ability.removeTerrain.range}).`
+      : null
+  }
   if (!canTargetTerrain(ability)) return `${ability.name} cannot target terrain.`
   if (piece.breakable === undefined) return 'Only Breakable terrain can be attacked.'
   const range = rangeBetween(attacker.pos, { x: piece.x, y: piece.y })
@@ -288,9 +313,9 @@ export function terrainTargets(state: MatchState, unitId: string | null | undefi
   const u = findUnit(state, unitId)
   if (!u) return []
   const ability = unitAbilities(u).find((a) => a.id === abilityId)
-  if (!ability || !canTargetTerrain(ability)) return []
+  if (!ability || !(canTargetTerrain(ability) || ability.removeTerrain)) return []
   return (state.terrain ?? [])
-    .filter((t) => t.breakable !== undefined)
+    .filter((t) => ability.removeTerrain || t.breakable !== undefined)
     .map((t) => ({ unitId: t.id, reason: terrainTargetingError(state, u, ability, t) }))
 }
 

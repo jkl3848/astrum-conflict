@@ -1510,3 +1510,72 @@ describe('card data from the printed cards', () => {
     expect(unit(s, EAGLE).hp).toBe(4) // 3 successes, capped at max HP 4
   })
 })
+
+describe('Rally, Revive, Reuse, Drain, Smash and Nova Burst', () => {
+  const BLAZE = 'B-blaze-1'
+  const six = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0.99)) })
+  const downJack = (s: MatchState) => patchUnit(s, JACK, { hp: 0, downed: true, pos: { x: 0, y: 1, elev: 0 } })
+
+  it('Rally raises a Downed ally in range 1 to 1 HP, and is Exhausted', () => {
+    let s = downJack(patchUnit(playing(), EAGLE, { upgradeIds: ['rally'] }))
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'rally', targetUnitId: JACK })
+    expect(unit(s, JACK)).toMatchObject({ downed: false, hp: 1 })
+    expect(unit(s, EAGLE).exhausted).toEqual(['rally'])
+  })
+
+  it('Revive raises a Downed ally to 4 HP; out of range or standing allies are refused', () => {
+    let s = downJack(patchUnit(playing(), EAGLE, { upgradeIds: ['revive'] }))
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'revive', targetUnitId: DIVINITY }).error).toMatch(/Downed/)
+    const far = patchUnit(s, JACK, { pos: { x: 0, y: 4, elev: 0 } })
+    expect(apply(far, { type: 'useAbility', unitId: EAGLE, abilityId: 'revive', targetUnitId: JACK }).error).toMatch(/out of range/)
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'revive', targetUnitId: JACK })
+    expect(unit(s, JACK)).toMatchObject({ downed: false, hp: 4 })
+  })
+
+  it('Reuse removes a Downed unit in range 1, then rolls a 3-dice heal on a unit in range 3', () => {
+    let s = placeAt(playing(), [WOLFFE, 0, 1])
+    s = patchUnit(s, WOLFFE, { hp: 0, downed: true })
+    s = patchUnit(s, EAGLE, { upgradeIds: ['reuse'] })
+    s = patchUnit(s, DIVINITY, { hp: 2 })
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'reuse', targetUnitId: DIVINITY }).error).toMatch(/Downed unit/)
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'reuse', targetUnitId: DIVINITY, consumeUnitId: WOLFFE }, six(3))
+    expect(unit(s, WOLFFE).removed).toBe(true)
+    expect(s.units.some((u) => u.characterId === 'corrupted')).toBe(false)
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, DIVINITY).hp).toBe(5)
+  })
+
+  it('Drain removes all Bleed from an enemy this unit damaged, healing 1d6+1', () => {
+    let s = placeAt(playing(), [WOLFFE, 0, 1])
+    s = patchUnit(s, EAGLE, { upgradeIds: ['drain'], hp: 2 })
+    s = patchUnit(s, WOLFFE, { statuses: { bleed: 2 } })
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'drain', targetUnitId: WOLFFE }).error).toMatch(/damaged/)
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, six(2))
+    s = ok(s, { type: 'resolveRoll' })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'drain', targetUnitId: WOLFFE }, six(1))
+    expect(unit(s, WOLFFE).statuses.bleed).toBeUndefined()
+    expect(unit(s, EAGLE).hp).toBe(3)
+  })
+
+  it('Smash removes a terrain piece within range 1', () => {
+    let s = patchUnit(playing(), EAGLE, { upgradeIds: ['smash'] })
+    s = { ...s, terrain: [{ id: 't1', x: 0, y: 2, height: 1 }, { id: 't2', x: 0, y: 5, height: 1 }] }
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'smash' }).ok).toBe(false)
+    expect(apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'smash', targetTerrainId: 't2' }).error).toMatch(/out of range/)
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'smash', targetTerrainId: 't1' })
+    expect(s.terrain?.map((t) => t.id)).toEqual(['t2'])
+    expect(unit(s, EAGLE).energy).toBe(3)
+  })
+
+  it('Nova Burst rolls X dice for X Energy against every unit in range, X = Heat', () => {
+    let s = ok(playing(), { type: 'endActivation', unitId: EAGLE })
+    s = patchUnit(placeAt(s, [WOLFFE, 9, 9], [BLAZE, 10, 9]), BLAZE, { upgradeIds: ['nova-burst'] })
+    expect(apply(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst' }).error).toMatch(/heat/)
+    s = patchUnit(s, BLAZE, { statuses: { heat: 3 } })
+    const before = unit(s, BLAZE).energy
+    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'nova-burst' }, six(3))
+    expect(s.lastRoll?.faces).toHaveLength(3)
+    expect(s.lastRoll?.targets?.map((t) => t.unitId)).toEqual([WOLFFE])
+    expect(unit(s, BLAZE).energy).toBe(before - 3)
+  })
+})

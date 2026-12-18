@@ -50,6 +50,8 @@ export type MatchAction =
       targetUnitId?: string | null
       targetTerrainId?: string | null
       targetSquare?: { x: number; y: number } | null
+      /** Reuse: the Downed unit removed before healing `targetUnitId`. */
+      consumeUnitId?: string | null
     }
   /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
   | { type: 'rerollDice'; indices: number[] }

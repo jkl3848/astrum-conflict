@@ -123,6 +123,8 @@ export interface ActivationState {
   energyBudget: number
   /** Energy spent on actions (abilities, rerolls, Defend) this activation, for display. */
   abilityEnergySpent: number
+  /** Units this unit's attacks have damaged this activation (for Drain). */
+  damaged?: string[]
 }
 
 /** Fully serializable match state (JSON-safe: no Maps, Sets, Dates or functions). */

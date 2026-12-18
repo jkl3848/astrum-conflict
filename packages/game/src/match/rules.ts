@@ -108,16 +108,33 @@ export function rangeBetween(a: Pos, b: Pos): number {
 /** Attack and heal abilities that roll dice resolve against a declared target (area attacks pick their own). */
 export function abilityNeedsTarget(ability: Ability): boolean {
   return (
-    Boolean(ability.consume) ||
+    Boolean(ability.consume || ability.raise || ability.drain) ||
     (ability.dice > 0 &&
       !ability.area &&
       (ability.kind === 'melee' || ability.kind === 'ranged' || ability.kind === 'heal'))
   )
 }
 
+/** The ability's target is the unit it removes (Failed Subject, Consume, Corruption), not a heal target. */
+export function consumesTarget(ability: Ability): boolean {
+  return Boolean(ability.consume) && ability.kind !== 'heal'
+}
+
+/** An ability whose dice and Energy are X = a status count (Nova Burst), resolved for `u`. */
+export function resolveX(ability: Ability, u: Pick<UnitState, 'statuses'>): Ability {
+  if (!ability.xFromStatus) return ability
+  const x = u.statuses[ability.xFromStatus] ?? 0
+  return { ...ability, dice: x, energy: x }
+}
+
 /** Single-target attacks can also target Breakable terrain (an Ice Wall). */
 export function canTargetTerrain(ability: Ability): boolean {
-  return ability.dice > 0 && !ability.area && !ability.consume && (ability.kind === 'melee' || ability.kind === 'ranged')
+  return (
+    (ability.dice > 0 || Boolean(ability.xFromStatus)) &&
+    !ability.area &&
+    !ability.consume &&
+    (ability.kind === 'melee' || ability.kind === 'ranged')
+  )
 }
 
 /**

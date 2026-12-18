@@ -42,7 +42,7 @@ export interface Ability {
   /** After attacking, roll the same attack against each unit within `range` of the target. */
   splash?: { range: number }
   /** Effects on the unit itself when it uses the ability. */
-  self?: { heal?: number; healDice?: number; energy?: number; statuses?: StatusGain[] }
+  self?: { heal?: number; healDice?: number; healModifier?: number; energy?: number; statuses?: StatusGain[] }
   /** A heal that may target the unit itself (Medkit: "heal self or an ally"). */
   targetsSelf?: boolean
   /** Does not trigger Counter. */
@@ -55,7 +55,18 @@ export interface Ability {
    * The ability's target is removed from the board: one of your Corrupted units, or a Downed
    * unit (replaced by a Corrupted unit). `range` limits how far away it may be.
    */
-  consume?: { kind: 'corrupted' | 'downed'; range?: number }
+  consume?: { kind: 'corrupted' | 'downed'; range?: number; corrupt?: boolean }
+  /** Raise a Downed ally in range to `hp` HP (Rally, Revive). */
+  raise?: { hp: number }
+  /**
+   * Drain: target an enemy this unit damaged this activation that has Bleed; remove all its
+   * Bleed (then the `self` effects apply).
+   */
+  drain?: boolean
+  /** Remove 1 terrain piece within `range` (Smash). */
+  removeTerrain?: { range: number }
+  /** Dice and Energy cost are X = this unit's tokens of this status (Nova Burst: Heat). */
+  xFromStatus?: StatusId
   /** Roll the ability's dice against every unit within `range` of the consumed unit. */
   blast?: { range: number }
   /** Create a terrain piece on a chosen square in range (Frozen Barrier's Ice Wall). */

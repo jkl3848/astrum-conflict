@@ -65,6 +65,7 @@ const actionSchema = z.discriminatedUnion('type', [
     targetUnitId: id.nullish(),
     targetTerrainId: id.nullish(),
     targetSquare: z.object({ x: coord, y: coord }).nullish(),
+    consumeUnitId: id.nullish(),
   }),
   z.object({
     type: z.literal('rerollDice'),
