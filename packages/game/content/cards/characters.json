@@ -254,7 +254,7 @@
         "corruptOnDown": true,
         "name": "BASIC ATTACK",
         "kind": "ranged",
-        "dice": 0,
+        "dice": 1,
         "energy": 2,
         "range": { "min": 0, "max": 2 },
         "modifier": 3,

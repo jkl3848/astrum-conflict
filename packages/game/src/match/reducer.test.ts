@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gameConstants, getCharacter } from '../content/bundle.js'
+import { gameConstants } from '../content/bundle.js'
 import type { MatchAction } from './actions.js'
 import { applyAction, type ApplyResult, type MatchContext } from './reducer.js'
 import {
@@ -1362,17 +1362,6 @@ describe('Breakable terrain, Ice Wall and Corrupted units', () => {
   const glaciera = () => patchUnit(playing(), EAGLE, { characterId: 'glaciera', energy: 6 })
   const siphon = (s = playing()) => patchUnit(s, EAGLE, { characterId: 'siphon', energy: 7, defense: 3 })
   const corrupted = (s: MatchState) => s.units.filter((u) => u.characterId === 'corrupted' && !u.removed)
-  /** Siphon's printed Basic Attack has 0 dice; give it dice for the duration of `fn`. */
-  function withSiphonDice<T>(dice: number, fn: () => T): T {
-    const ab = getCharacter('siphon')!.abilities[0]
-    const before = ab.dice
-    ab.dice = dice
-    try {
-      return fn()
-    } finally {
-      ab.dice = before
-    }
-  }
   const barrier = (s: MatchState, x: number, y: number) =>
     apply(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'frozen-barrier', targetSquare: { x, y } })
 
@@ -1416,16 +1405,14 @@ describe('Breakable terrain, Ice Wall and Corrupted units', () => {
   })
 
   it("Siphon's attack replaces a unit it Downs with a Corrupted unit", () => {
-    withSiphonDice(3, () => {
-      let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
-      s = patchUnit(s, WOLFFE, { hp: 1 })
-      s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, six(3))
-      s = ok(s, { type: 'resolveRoll' })
-      expect(unit(s, WOLFFE)).toMatchObject({ downed: true, removed: true })
-      expect(s.scores.A).toBeGreaterThan(0)
-      const [c] = corrupted(s)
-      expect(c).toMatchObject({ seat: 'A', pos: { x: 0, y: 2 }, hp: 2, activated: true })
-    })
+    let s = siphon(placeAt(playing(), [WOLFFE, 0, 2]))
+    s = patchUnit(s, WOLFFE, { hp: 1 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }, six(1))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, WOLFFE)).toMatchObject({ downed: true, removed: true })
+    expect(s.scores.A).toBeGreaterThan(0)
+    const [c] = corrupted(s)
+    expect(c).toMatchObject({ seat: 'A', pos: { x: 0, y: 2 }, hp: 2, activated: true })
   })
 
   it('a Corrupted unit at 0 HP is removed, scoring no points and drawing no Epic', () => {
