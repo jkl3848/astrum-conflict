@@ -7,6 +7,7 @@ import type {
   ValidationIssue,
 } from '../types.js'
 import { SLOT_TYPES } from '../types.js'
+import { freeUpgradeId } from './stats.js'
 
 export interface ListValidationContext {
   constants: GameConstants
@@ -23,9 +24,10 @@ export function unitPoints(
   const c = ctx.characters.get(characterId)
   if (!c) return 0
   let pts = c.points
+  const free = freeUpgradeId(c, upgradeIds)
   for (const uid of upgradeIds) {
     const u = ctx.upgrades.get(uid)
-    if (u) pts += u.points
+    if (u && uid !== free) pts += u.points
   }
   return pts
 }

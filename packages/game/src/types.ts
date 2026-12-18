@@ -70,6 +70,14 @@ export interface Ability {
    * them) and the ability rolls X dice for X Energy.
    */
   xFromStatus?: StatusId
+  /** Spend 0 to all tokens of this status before rolling for +1 per token (Blaze: Heat). */
+  boostFromStatus?: StatusId
+  /** Roll extra dice for each token of a status on the target (Bloodlust: +1 per Bleed). */
+  bonusDicePerTargetStatus?: { status: StatusId; dice: number }
+  /** If the attack deals damage, heal the attacker with this many heal dice (Divinity). */
+  onDamageHealSelfDice?: number
+  /** If a crit is rolled, the target cannot spend Shield (Ka-Sheh Strikes). */
+  critBlocksShield?: boolean
   /** Roll the ability's dice against every unit within `range` of the consumed unit. */
   blast?: { range: number }
   /** Create a terrain piece on a chosen square in range (Frozen Barrier's Ice Wall). */

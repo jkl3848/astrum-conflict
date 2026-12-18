@@ -61,7 +61,7 @@ export type MatchAction =
    * Apply the pending roll's damage/healing. `chosenUnitId` picks the target of a `choose`
    * effect (Timber!: who gains Stunned) when more than one target was hit.
    */
-  | { type: 'resolveRoll'; chosenUnitId?: string | null }
+  | { type: 'resolveRoll'; chosenUnitId?: string | null; removeStatus?: StatusId | null }
   /** Objective Action: spend objectiveActionCost to claim a token in Range 1 (Bomb Threat). */
   | { type: 'objectiveAction'; unitId: string; objectiveId: string }
   /** Place a token your Downed unit dropped, within Range 1 of where it fell. */

@@ -136,6 +136,44 @@ export function resolveX(ability: Ability, u: Pick<UnitState, 'statuses'>, x?: n
   return { ...ability, dice: n, energy: n }
 }
 
+/** Effects written in a character's passive text that the engine applies. */
+export interface PassiveEffects {
+  /** Eagle: at the start of the Recovery Phase, allies in range gain +N max Energy for the round. */
+  recoveryEnergyAura?: { range: number; amount: number }
+  /** Blaze: at the end of the Recovery Phase, gain N tokens of a status. */
+  recoveryGain?: { status: StatusId; count: number }
+  /** Blaze: these statuses are not removed during the Remove Status Tokens step. */
+  keepsStatuses: StatusId[]
+  /** Wolffe: attacking a target at this range or farther ignores Armor. */
+  ignoreArmorFromRange?: number
+  /** Dr Ivanto: when healing a unit, if a crit is rolled, heal yourself for N HP. */
+  healCritSelf?: number
+  /** Divinity: when you heal a unit, you may remove 1 status token on that unit. */
+  healCleanse: boolean
+}
+
+export function passiveEffects(u: Pick<UnitState, 'characterId'>): PassiveEffects {
+  const text = (getCharacter(u.characterId)?.passive ?? '').toUpperCase()
+  const out: PassiveEffects = { keepsStatuses: [], healCleanse: false }
+  let m = /START OF THE RECOVERY PHASE, ALLY UNITS IN RANGE (\d+) GAIN \+(\d+) MAX ENERGY/.exec(text)
+  if (m) out.recoveryEnergyAura = { range: Number(m[1]), amount: Number(m[2]) }
+  m = /END OF THE RECOVERY PHASE, GAIN (\d+) (\w+?)( TOKENS?)?\./.exec(text)
+  if (m && isStatus(m[2])) out.recoveryGain = { status: m[2].toLowerCase() as StatusId, count: Number(m[1]) }
+  for (const k of text.matchAll(/(\w+?)( TOKENS)? ARE NOT REMOVED DURING THE REMOVE STATUS TOKENS STEP/g)) {
+    if (isStatus(k[1])) out.keepsStatuses.push(k[1].toLowerCase() as StatusId)
+  }
+  m = /TARGET AT RANGE (\d+) OR FARTHER, IGNORE ARMOR/.exec(text)
+  if (m) out.ignoreArmorFromRange = Number(m[1])
+  m = /WHEN HEALING A UNIT, IF A CRIT IS ROLLED, HEAL YOURSELF FOR (\d+) HP/.exec(text)
+  if (m) out.healCritSelf = Number(m[1])
+  out.healCleanse = /WHEN YOU HEAL A UNIT, YOU MAY REMOVE 1 EFFECT TOKEN/.test(text)
+  return out
+}
+
+function isStatus(word: string): boolean {
+  return allStatuses.some((st) => st.id === word.toLowerCase())
+}
+
 /** Single-target attacks can also target Breakable terrain (an Ice Wall). */
 export function canTargetTerrain(ability: Ability): boolean {
   return (

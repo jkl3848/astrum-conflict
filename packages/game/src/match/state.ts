@@ -19,6 +19,12 @@ export interface RollTarget {
   unitId: string
   /** The target is a Breakable terrain piece (Ice Wall). */
   terrain?: boolean
+  /**
+   * Ka-Sheh Strikes: the target has a Shield it will spend unless a crit is rolled.
+   * `defense` includes it only while no die shows a 6; `baseDefense` is without it.
+   */
+  shield?: boolean
+  baseDefense?: number
   defense: number
   armor: number
   hits: number
@@ -59,6 +65,8 @@ export interface DiceRollView {
   targets?: RollTarget[]
   /** A Counter attack (does not trigger Counter) or a splash follow-up (does not splash). */
   followUp?: 'counter' | 'splash'
+  /** Divinity: the healer may remove 1 status token from the healed unit when applying. */
+  cleanse?: boolean
   /** Status the attacker gives one hit target when the roll resolves (Timber!). */
   choose?: { status: StatusId; count: number } | null
 }

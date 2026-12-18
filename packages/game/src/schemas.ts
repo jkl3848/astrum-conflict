@@ -5,6 +5,8 @@ export const rangeSchema = z.object({
   max: z.number().int().min(0),
 })
 
+const statusIdSchema = z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed'])
+
 const statusGainSchema = z.object({
   status: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']),
   count: z.number().int().min(1),
@@ -50,7 +52,11 @@ export const abilitySchema = z.object({
   raise: z.object({ hp: z.number().int().min(1) }).optional(),
   drain: z.boolean().optional(),
   removeTerrain: z.object({ range: z.number().int().min(0) }).optional(),
-  xFromStatus: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']).optional(),
+  xFromStatus: statusIdSchema.optional(),
+  boostFromStatus: statusIdSchema.optional(),
+  bonusDicePerTargetStatus: z.object({ status: statusIdSchema, dice: z.number().int().min(1) }).optional(),
+  onDamageHealSelfDice: z.number().int().min(1).optional(),
+  critBlocksShield: z.boolean().optional(),
   blast: z.object({ range: z.number().int().min(0) }).optional(),
   createTerrain: z.object({ kind: z.enum(['ice-wall']), breakable: z.number().int().min(1) }).optional(),
 })

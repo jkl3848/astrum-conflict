@@ -10,6 +10,17 @@ export interface DerivedUnitStats {
   abilities: Ability[]
 }
 
+/**
+ * The upgrade a character's passive lets it equip for no points ("ON SETUP, YOU MAY EQUIP
+ * ADRENALINE OR POISON FOR FREE": the first of those it has), or null.
+ */
+export function freeUpgradeId(character: Character, upgradeIds: readonly string[]): string | null {
+  const m = /EQUIP ([A-Z' -]+?) OR ([A-Z' -]+?) FOR FREE/i.exec(character.passive ?? '')
+  if (!m) return null
+  const names = [m[1], m[2]].map((n) => n.trim().toLowerCase().replace(/\s+/g, '-'))
+  return upgradeIds.find((id) => names.includes(id)) ?? null
+}
+
 export function deriveUnitStats(
   character: Character,
   upgrades: Upgrade[],
@@ -21,8 +32,12 @@ export function deriveUnitStats(
   const keywords = [...character.keywords]
   const abilities: Ability[] = character.abilities.map((a) => ({ ...a, range: { ...a.range } }))
 
+  const free = freeUpgradeId(
+    character,
+    upgrades.map((u) => u.id),
+  )
   for (const u of upgrades) {
-    points += u.points
+    if (u.id !== free) points += u.points
     for (const effect of u.effects) {
       if (effect.type === 'stat') {
         if (effect.stat === 'hp') hp += effect.delta

@@ -24,6 +24,7 @@ import {
   abilityNeedsTarget,
   consumesTarget,
   maxX,
+  passiveEffects,
   resolveX,
   abilitySpentReason,
   freeMovementFor,
@@ -267,7 +268,7 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
     case 'rerollDice':
       return rerollDice(tx, action.indices)
     case 'resolveRoll':
-      return resolveRoll(tx, action.chosenUnitId ?? null)
+      return resolveRoll(tx, action.chosenUnitId ?? null, action.removeStatus ?? null)
     case 'defend':
       return defend(tx, action.unitId)
     case 'rollAttack':
@@ -769,6 +770,7 @@ function scoreRoll(roll: DiceRollView): void {
     return
   }
   for (const t of targets) {
+    if (t.shield && t.baseDefense !== undefined) t.defense = t.baseDefense + (roll.crits.length ? 0 : 1)
     const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, defense: t.defense, armor: t.armor })
     t.hits = r.hits
     t.damage = r.suggestedDamage
@@ -785,14 +787,30 @@ function scoreRoll(roll: DiceRollView): void {
  * Declare `target` as the target of an attack: it spends Shield for +1 Defense (the engine
  * always spends it, as it can only help the defender).
  */
-function declareTarget(tx: Tx, target: UnitState): RollTarget {
+function declareTarget(
+  tx: Tx,
+  target: UnitState,
+  attacker?: UnitState | null,
+  ability?: Ability | null,
+): RollTarget {
   let defense = effectiveDefense(tx.s, target)
+  let armor = unitTraits(target).armor
+  // Wolffe: "When attacking a target at Range 5 or farther, ignore Armor."
+  const far = attacker ? passiveEffects(attacker).ignoreArmorFromRange : undefined
+  if (armor && far !== undefined && attacker && rangeBetween(attacker.pos, target.pos) >= far) {
+    armor = 0
+    log(tx, `${charName(attacker)} ignores ${charName(target)}'s Armor at long range.`)
+  }
+  if (target.statuses.shield && ability?.critBlocksShield) {
+    // Ka-Sheh Strikes: the Shield is spent only if no crit is rolled (decided by scoreRoll).
+    return { unitId: target.id, defense: defense + 1, baseDefense: defense, shield: true, armor, hits: 0, damage: 0 }
+  }
   if (target.statuses.shield) {
     delete target.statuses.shield
     defense += 1
     log(tx, `${charName(target)} spends Shield (+1 Defense).`)
   }
-  return { unitId: target.id, defense, armor: unitTraits(target).armor, hits: 0, damage: 0 }
+  return { unitId: target.id, defense, armor, hits: 0, damage: 0 }
 }
 
 /** Self effects of an ability (heal, Energy, status tokens), applied when it is used. */
@@ -854,6 +872,14 @@ function resolveAbility(
       return msg
     }
     ability = resolveX(ability, u, x)
+  }
+  if (ability.boostFromStatus && !opts.untargeted && opts.x) {
+    const max = u.statuses[ability.boostFromStatus] ?? 0
+    if (!Number.isInteger(opts.x) || opts.x < 0 || opts.x > max) {
+      const msg = `Discard 0 to ${max} ${ability.boostFromStatus} for ${ability.name}.`
+      log(tx, msg)
+      return msg
+    }
   }
   if (!canActWith(s, u)) {
     if (u.seat !== s.activeSeat) log(tx, `It is ${s.activeSeat}'s activation.`)
@@ -984,7 +1010,17 @@ function resolveAbility(
     targets = []
   }
   if (!opts.untargeted) applySelfEffects(tx, u, ability)
-  const modifier = ability.modifier ?? 0
+  let boost = 0
+  if (ability.boostFromStatus && !opts.untargeted && opts.x) {
+    // Blaze: "+1 per Heat discarded."
+    const st = ability.boostFromStatus
+    boost = opts.x
+    const left = (u.statuses[st] ?? 0) - boost
+    if (left > 0) u.statuses[st] = left
+    else delete u.statuses[st]
+    log(tx, `${charName(u)} discards ${boost} ${st} for +${boost}.`)
+  }
+  const modifier = (ability.modifier ?? 0) + boost
   const formula = diceFormula(ability.dice, modifier)
   const base = {
     modifier,
@@ -1002,14 +1038,22 @@ function resolveAbility(
     tx.events.push({ type: 'diceRolled', unitId: u.id, roll: s.lastRoll })
     return
   }
-  const faces = rollD6(ability.dice, tx.ctx.rng)
+  // Bloodlust: extra dice for each token of a status on the target.
+  const per = ability.bonusDicePerTargetStatus
+  const bonusDice = per && targets.length === 1 ? (targets[0].statuses[per.status] ?? 0) * per.dice : 0
+  if (bonusDice) {
+    base.formula = diceFormula(ability.dice + bonusDice, base.modifier)
+    log(tx, `${ability.name}: +${bonusDice} dice for ${per!.status} on ${charName(targets[0])}.`)
+  }
+  const faces = rollD6(ability.dice + bonusDice, tx.ctx.rng)
   const roll: DiceRollView = { ...base, faces, modified: [], hits: 0, damage: 0, crits: [] }
+  if (ability.kind === 'heal' && passiveEffects(u).healCleanse) roll.cleanse = true
   if (terrainTarget) {
     roll.targets = [
       { unitId: terrainTarget.id, terrain: true, defense: BREAKABLE_DEFENSE, armor: 0, hits: 0, damage: 0 },
     ]
   } else if (isAttack || ability.blast) {
-    roll.targets = targets.map((t) => declareTarget(tx, t))
+    roll.targets = targets.map((t) => declareTarget(tx, t, u, ability))
     if (!targets.length) roll.defense = 3
     if (ability.choose) roll.choose = { ...ability.choose }
   }
@@ -1047,7 +1091,12 @@ function canAffordReroll(u: UnitState): boolean {
 }
 
 /** Whether resolving needs the attacker to pick who gets the `choose` effect. */
+/** Whether resolving waits for the player: a Timber! choice or a Divinity token removal. */
 function chooseNeeded(s: MatchState, roll: DiceRollView): boolean {
+  if (roll.cleanse) {
+    const t = findUnit(s, roll.targetUnitId)
+    if (t && Object.keys(t.statuses).length) return true
+  }
   return chooseCandidates(s, roll).length > 1
 }
 
@@ -1087,7 +1136,7 @@ function rerollDice(tx: Tx, indices: number[]): HandlerResult {
  * Apply the pending roll: healing, or damage and on-hit effects to each target. Then
  * Counter attacks from targets with COUNTER (15-keywords) and any splash follow-up.
  */
-function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
+function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId | null = null): HandlerResult {
   const s = tx.s
   const roll = s.lastRoll
   if (!roll?.pending) return 'There is no roll to resolve.'
@@ -1102,6 +1151,17 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
     const amount = target.hp - before
     log(tx, `${charName(target)} heals ${amount} (${target.hp}/${target.maxHp} HP).`)
     tx.events.push({ type: 'unitHealed', unitId: target.id, sourceUnitId: roll.unitId ?? '', amount, hp: target.hp })
+    // Divinity: "When you heal a unit, you may remove 1 effect token on that unit."
+    if (roll.cleanse && removeStatus && target.statuses[removeStatus]) {
+      changeStatus(tx, target, removeStatus, -1)
+    }
+    // Dr Ivanto: "When healing a unit, if a crit is rolled, heal yourself for 1 HP."
+    const critHeal = source ? passiveEffects(source).healCritSelf : undefined
+    if (source && critHeal && roll.crits.length && !source.downed) {
+      const b = source.hp
+      source.hp = Math.min(source.maxHp, source.hp + critHeal)
+      log(tx, `Crit! ${charName(source)} heals ${source.hp - b} (${source.hp}/${source.maxHp} HP).`)
+    }
     return
   }
   // Timber!: the attacker picks which hit target gains the status.
@@ -1128,6 +1188,14 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
     }
     const target = findUnit(s, t.unitId)
     if (!target || target.downed) continue
+    if (t.shield) {
+      // Ka-Sheh Strikes: a crit means the target cannot spend its Shield.
+      if (roll.crits.length) log(tx, `Crit! ${charName(target)} cannot spend Shield.`)
+      else if (target.statuses.shield) {
+        delete target.statuses.shield
+        log(tx, `${charName(target)} spends Shield (+1 Defense).`)
+      }
+    }
     const dealt = Math.min(target.hp, t.damage)
     target.hp -= dealt
     if (dealt > 0 && s.activation && s.activation.unitId === roll.unitId) {
@@ -1159,6 +1227,11 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
       }
     }
     struck.push(target)
+  }
+  // Divinity: "If the attack deals damage, heal this unit for [1]."
+  const dealtAny = struck.some((t) => (roll.targets ?? []).some((rt) => rt.unitId === t.id && rt.damage > 0))
+  if (ability?.onDamageHealSelfDice && source && !source.downed && dealtAny) {
+    applySelfEffects(tx, source, { ...ability, self: { healDice: ability.onDamageHealSelfDice } })
   }
   if (checkWipeout(tx)) return
 
@@ -1196,7 +1269,7 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null): HandlerResult {
         unitId: source.id,
         abilityId: ability.id,
         targetUnitId: hit.length === 1 ? hit[0].id : null,
-        targets: hit.map((o) => declareTarget(tx, o)),
+        targets: hit.map((o) => declareTarget(tx, o, source, ability)),
         followUp: 'splash',
         pending: true,
         rerolls: 0,
@@ -1237,7 +1310,7 @@ function counterAttack(tx: Tx, defender: UnitState, attacker: UnitState) {
     unitId: defender.id,
     abilityId: basic.id,
     targetUnitId: attacker.id,
-    targets: [declareTarget(tx, attacker)],
+    targets: [declareTarget(tx, attacker, defender, basic)],
     followUp: 'counter',
     pending: true,
     rerolls: 0,
@@ -1377,8 +1450,38 @@ function endRound(tx: Tx) {
     if (r.downed) downUnit(tx, u)
   }
 
+  // Eagle: "At the start of the Recovery Phase, ally units in Range 3 gain +1 max Energy for the round."
+  const auraBonus = new Map<string, number>()
+  for (const src of s.units) {
+    const aura = src.downed ? undefined : passiveEffects(src).recoveryEnergyAura
+    if (!aura) continue
+    for (const ally of s.units) {
+      if (ally.id === src.id || ally.seat !== src.seat || ally.downed) continue
+      if (rangeBetween(src.pos, ally.pos) > aura.range) continue
+      auraBonus.set(ally.id, (auraBonus.get(ally.id) ?? 0) + aura.amount)
+    }
+  }
+  // Blaze: Heat is not removed during the Remove Status Tokens step.
+  const kept = new Map<string, Partial<Record<StatusId, number>>>()
+  for (const u of s.units) {
+    const keep = passiveEffects(u).keepsStatuses
+    if (!keep.length || u.downed) continue
+    kept.set(u.id, Object.fromEntries(keep.filter((k) => u.statuses[k]).map((k) => [k, u.statuses[k]])))
+  }
   s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses, freeMovement: freeMovementFor })
   log(tx, 'Units unexhausted, Energy replenished, 1 of each status token removed.')
+  for (const u of s.units) {
+    const bonus = auraBonus.get(u.id)
+    if (bonus && !u.statuses.stunned) {
+      u.energy += bonus
+      log(tx, `${charName(u)} gains +${bonus} max Energy this round (${u.energy}).`)
+    }
+    const keep = kept.get(u.id)
+    if (keep) Object.assign(u.statuses, keep)
+    // Blaze: "At the end of the Recovery Phase, gain 1 Heat."
+    const gain = u.downed ? undefined : passiveEffects(u).recoveryGain
+    if (gain) changeStatus(tx, u, gain.status, gain.count)
+  }
   const gained = scoreObjectives(tx)
   tx.events.push({
     type: 'recoveryResolved',

@@ -404,7 +404,9 @@ describe('activation alternation', () => {
     expect(s.activeSeat).toBe('B')
     expect(last.events).toContainEqual({ type: 'roundStarted', round: 2, startingSeat: 'B' })
     for (const u of s.units) {
-      expect(u).toMatchObject({ activated: false, energy: u.maxEnergy, freeMoveRemaining: freeMovementFor(u) })
+      // Eagle's passive: allies within Range 3 of her get +1 Energy for the round.
+      const eagleAura = u.seat === 'A' && u.id !== EAGLE ? 1 : 0
+      expect(u).toMatchObject({ activated: false, energy: u.maxEnergy + eagleAura, freeMoveRemaining: freeMovementFor(u) })
     }
   })
 
@@ -1582,5 +1584,94 @@ describe('Rally, Revive, Reuse, Drain, Smash and Nova Burst', () => {
     expect(s.lastRoll?.faces).toHaveLength(4)
     expect(s.lastRoll?.targets?.map((t) => t.unitId)).toEqual([WOLFFE])
     expect(unit(s, BLAZE).statuses.heat).toBeUndefined()
+  })
+})
+
+describe('printed Basic Attack and passive effects', () => {
+  const BLAZE = 'B-blaze-1'
+  const six = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0.99)) })
+  const miss = (n: number) => makeCtx({ rng: sequenceRng(Array(n).fill(0)) })
+  const asB = (s: MatchState) => ok(s, { type: 'endActivation', unitId: EAGLE })
+
+  it('Blaze keeps Heat through the Recovery Phase and gains 1 more', () => {
+    let s = patchUnit(playing(), BLAZE, { statuses: { heat: 2, slow: 1 } })
+    s = finishRound(s).state
+    expect(unit(s, BLAZE).statuses).toEqual({ heat: 3 })
+  })
+
+  it('Blaze discards Heat for +1 per token on her Basic Attack', () => {
+    let s = placeAt(asB(playing()), [BLAZE, 0, 3])
+    s = patchUnit(s, BLAZE, { statuses: { heat: 3 } })
+    expect(apply(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'basic-attack', targetUnitId: EAGLE, x: 4 }).ok).toBe(false)
+    s = ok(s, { type: 'useAbility', unitId: BLAZE, abilityId: 'basic-attack', targetUnitId: EAGLE, x: 2 }, miss(2))
+    expect(s.lastRoll).toMatchObject({ modifier: 0, formula: '2d6' }) // printed -2, +2 from Heat
+    expect(unit(s, BLAZE).statuses.heat).toBe(1)
+  })
+
+  it("Eagle's allies within Range 3 get +1 Energy for the next round", () => {
+    let s = placeAt(playing(), [DIVINITY, 9, 9])
+    s = finishRound(s).state
+    expect(unit(s, JACK).energy).toBe(unit(s, JACK).maxEnergy + 1)
+    expect(unit(s, DIVINITY).energy).toBe(unit(s, DIVINITY).maxEnergy)
+    expect(unit(s, EAGLE).energy).toBe(unit(s, EAGLE).maxEnergy)
+  })
+
+  it('Wolffe ignores Armor at Range 5 or farther', () => {
+    let s = placeAt(asB(playing()), [WOLFFE, 1, 7])
+    s = ok(s, { type: 'useAbility', unitId: WOLFFE, abilityId: 'sniper-shot', targetUnitId: JACK }, six(1))
+    expect(s.lastRoll?.targets?.[0]).toMatchObject({ unitId: JACK, armor: 0 })
+    let near = placeAt(asB(playing()), [WOLFFE, 1, 4])
+    near = ok(near, { type: 'useAbility', unitId: WOLFFE, abilityId: 'sniper-shot', targetUnitId: JACK }, six(1))
+    expect(near.lastRoll?.targets?.[0]).toMatchObject({ unitId: JACK, armor: 1 })
+  })
+
+  it('Bloodlust adds 1 die for each Bleed on the target', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, { characterId: 'reaper' })
+    s = patchUnit(s, WOLFFE, { statuses: { bleed: 3 } })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'bloodlust', targetUnitId: WOLFFE }, miss(5))
+    expect(s.lastRoll?.faces).toHaveLength(5)
+  })
+
+  it('Ka-Sheh Strikes: a crit stops the target spending Shield', () => {
+    let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, { characterId: 'starlight-defender' })
+    s = patchUnit(s, WOLFFE, { statuses: { shield: 1 } })
+    const crit = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'ka-sheh-strikes', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0.99, 0, 0]) }))
+    expect(crit.lastRoll?.targets?.[0].defense).toBe(3)
+    const after = ok(crit, { type: 'resolveRoll' })
+    expect(unit(after, WOLFFE).statuses.shield).toBe(1)
+    const plain = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'ka-sheh-strikes', targetUnitId: WOLFFE }, miss(3))
+    expect(plain.lastRoll?.targets?.[0].defense).toBe(4)
+    expect(unit(ok(plain, { type: 'resolveRoll' }), WOLFFE).statuses.shield).toBeUndefined()
+  })
+
+  it("Divinity's Basic Attack heals her with 1 die when it deals damage", () => {
+    let s = placeAt(playing(), [WOLFFE, 2, 2])
+    s = ok(s, { type: 'endActivation', unitId: EAGLE })
+    s = ok(s, { type: 'endActivation', unitId: 'B-wolffe-0' })
+    s = patchUnit(s, DIVINITY, { hp: 2 })
+    s = ok(s, { type: 'useAbility', unitId: DIVINITY, abilityId: 'basic-attack', targetUnitId: WOLFFE }, six(1))
+    s = ok(s, { type: 'resolveRoll' }, six(1))
+    expect(unit(s, DIVINITY).hp).toBe(3)
+  })
+
+  it('Divinity may remove 1 status token from the unit she heals', () => {
+    let s = patchUnit(playing(), JACK, { hp: 3, statuses: { slow: 2, stunned: 1 } })
+    s = ok(s, { type: 'endActivation', unitId: EAGLE })
+    s = ok(s, { type: 'endActivation', unitId: 'B-wolffe-0' })
+    s = patchUnit(s, DIVINITY, { energy: 0 })
+    s = patchUnit(s, DIVINITY, { energy: 4 })
+    s = ok(s, { type: 'useAbility', unitId: DIVINITY, abilityId: 'grace', targetUnitId: JACK }, six(3))
+    // Out of Energy for rerolls, but the roll waits for the token choice.
+    expect(s.lastRoll?.pending).toBe(true)
+    s = ok(s, { type: 'resolveRoll', removeStatus: 'stunned' })
+    expect(unit(s, JACK).statuses).toEqual({ slow: 2 })
+  })
+
+  it('Dr Ivanto heals himself 1 HP when a heal roll crits', () => {
+    let s = patchUnit(playing(), EAGLE, { characterId: 'dr-ivanto', hp: 2 })
+    s = patchUnit(s, JACK, { hp: 3 })
+    s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'quick-fix', targetUnitId: JACK }, six(3))
+    s = ok(s, { type: 'resolveRoll' })
+    expect(unit(s, EAGLE).hp).toBe(3)
   })
 })

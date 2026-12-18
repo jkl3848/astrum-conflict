@@ -80,6 +80,7 @@
     "abilities": [
       {
         "id": "basic-attack",
+        "onDamageHealSelfDice": 1,
         "name": "BASIC ATTACK",
         "kind": "ranged",
         "dice": 1,
@@ -162,6 +163,7 @@
       },
       {
         "id": "ka-sheh-strikes",
+        "critBlocksShield": true,
         "noCounter": true,
         "name": "KA-SHEH STRIKES",
         "kind": "melee",
@@ -221,6 +223,7 @@
     "abilities": [
       {
         "id": "basic-attack",
+        "boostFromStatus": "heat",
         "name": "BASIC ATTACK",
         "kind": "ranged",
         "dice": 2,
@@ -315,6 +318,7 @@
       },
       {
         "id": "bloodlust",
+        "bonusDicePerTargetStatus": { "status": "bleed", "dice": 1 },
         "name": "BLOODLUST",
         "kind": "melee",
         "dice": 2,
