@@ -40,7 +40,7 @@ function saveLocal() {
             <div class="font-bold">{{ t.name }}</div>
             <div class="text-xs uppercase text-white/60">{{ t.faction }} · {{ t.units.length }} units</div>
           </button>
-          <button type="button" class="text-xs text-[var(--color-villain-red)]" @click="saved.remove(t.id)">Remove</button>
+          <button type="button" class="text-xs text-[var(--color-alert)]" @click="saved.remove(t.id)">Remove</button>
         </li>
       </ul>
     </section>

@@ -1,10 +1,39 @@
-import { defineConfig } from 'vite'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { join, normalize, sep } from 'node:path'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
+import { templateCompilerOptions } from '@tresjs/core'
 import { fileURLToPath, URL } from 'node:url'
 
+/**
+ * Serves the gitignored art cache (`npm run upload-assets`) at /__art/ on the dev server, so local
+ * play has the real art without Firebase. `apply: 'serve'` keeps it out of production builds.
+ */
+function localArt(): Plugin {
+  const root = fileURLToPath(new URL('../../.asset-cache', import.meta.url))
+  return {
+    name: 'astrum-local-art',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__art', (req, res) => {
+        const file = normalize(join(root, decodeURIComponent((req.url ?? '').split('?')[0])))
+        if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+          res.statusCode = 404
+          res.end()
+          return
+        }
+        res.setHeader('Content-Type', file.endsWith('.webp') ? 'image/webp' : 'application/octet-stream')
+        res.setHeader('Cache-Control', 'no-cache')
+        if (req.method === 'HEAD') res.end()
+        else createReadStream(file).pipe(res)
+      })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [vue(templateCompilerOptions), tailwindcss(), localArt()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

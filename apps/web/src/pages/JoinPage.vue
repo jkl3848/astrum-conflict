@@ -25,18 +25,19 @@ function join() {
   <div class="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center px-4">
     <h1 class="comic-title text-4xl">Join Game</h1>
     <p class="mt-2 text-white/70">Enter the room code from your friend.</p>
-    <p v-if="!firebaseConfigured" class="mt-2 text-sm text-[var(--color-villain-red)]">
+    <p v-if="!firebaseConfigured" class="mt-2 text-sm text-[var(--color-alert)]">
       Online play is not configured on this site, so rooms can't be joined. Local play still works.
     </p>
     <input
       v-model="code"
-      class="mt-6 w-full rounded border-4 border-black bg-black/50 px-4 py-3 text-center text-2xl tracking-[0.3em] uppercase"
+      class="field mt-6 w-full !py-3 text-center text-3xl font-bold uppercase tracking-[0.3em]"
+      aria-label="Room code"
       maxlength="6"
       placeholder="ABC123"
       :disabled="!firebaseConfigured"
       @keyup.enter="join"
     />
-    <p v-if="error" class="mt-2 text-sm text-[var(--color-villain-red)]" role="alert">{{ error }}</p>
-    <button type="button" class="comic-btn mt-4 w-full" :disabled="!firebaseConfigured" @click="join">Jump In</button>
+    <p v-if="error" class="mt-2 text-sm text-[var(--color-alert)]" role="alert">{{ error }}</p>
+    <button type="button" class="comic-btn mt-5 w-full text-xl" :disabled="!firebaseConfigured" @click="join">Jump In</button>
   </div>
 </template>

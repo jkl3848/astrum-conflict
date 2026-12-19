@@ -1,27 +1,31 @@
 <script setup lang="ts">
-import type { Upgrade } from '@astrum/game'
+import { computed } from 'vue'
+import { getCharacter, type Upgrade } from '@astrum/game'
+import GameIcon from '../GameIcon.vue'
 import RulesText from '../RulesText.vue'
 
-defineProps<{ upgrade: Upgrade; selected?: boolean }>()
+const props = defineProps<{ upgrade: Upgrade; selected?: boolean }>()
+/** Who may take it, as printed in the middle of the card's header strip. */
+const limit = computed(() => {
+  const r = props.upgrade.restrictions
+  const names = (r?.characters ?? []).map((id) => getCharacter(id)?.name ?? id)
+  return [...names, ...(r?.keywords ?? []), ...(r?.factions ?? [])].join(', ')
+})
 </script>
 
 <template>
   <article
-    class="ink-panel p-3 text-left"
+    class="game-card flex h-full flex-col p-1.5 text-left"
     :class="selected ? 'ring-4 ring-[var(--color-teal)]' : ''"
   >
-    <header class="border-b-4 border-black pb-2">
-      <h3 class="comic-title text-lg">{{ upgrade.name }}</h3>
-      <div class="mt-1 flex justify-between text-xs uppercase tracking-wide text-white/70">
+    <div class="card-box flex flex-1 flex-col">
+      <h3 class="comic-title px-2.5 py-1.5 text-lg text-white">{{ upgrade.name }}</h3>
+      <div class="flex items-center justify-between gap-2 border-y-[3px] border-[var(--color-ink)] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide">
         <span>P-{{ upgrade.points }}</span>
-        <span>{{ upgrade.slot }}</span>
-        <span v-if="upgrade.restrictions?.characters?.length">
-          {{ upgrade.restrictions.characters.join(', ') }}
-        </span>
+        <span class="text-center">{{ limit }}</span>
+        <span class="inline-flex items-center gap-1">{{ upgrade.slot }} <GameIcon :name="upgrade.slot" class="text-lg" /></span>
       </div>
-    </header>
-    <p class="mt-3 text-sm leading-snug">
-      <RulesText :text="upgrade.text" />
-    </p>
+      <p class="card-text flex-1 px-2.5 py-2 text-sm"><RulesText :text="upgrade.text" /></p>
+    </div>
   </article>
 </template>

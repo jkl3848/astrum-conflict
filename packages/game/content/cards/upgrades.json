@@ -44,7 +44,10 @@
     "text": "GAIN +1 SHIELD WHILE IN RANGE 2 OF AN OBJECTIVE TOKEN.",
     "effects": [
       {
-        "type": "text"
+        "type": "defenseBonus",
+        "amount": 1,
+        "when": "near-objective",
+        "range": 2
       }
     ]
   },
@@ -115,7 +118,8 @@
     "text": "WHEN AN ALLY UNIT IS DOWNED, GAIN 1 SHIELD.",
     "effects": [
       {
-        "type": "text"
+        "type": "gainShield",
+        "when": "ally-downed"
       }
     ]
   },
@@ -132,7 +136,9 @@
     "text": "AT THE END OF THIS UNITS ACTIVATION, THIS UNIT MAY MAKE A 2 MOVEMENT IF IT DID NOT ATTACK THIS ROUND.",
     "effects": [
       {
-        "type": "text"
+        "type": "endMove",
+        "spaces": 2,
+        "ifNotAttacked": true
       }
     ]
   },
@@ -216,7 +222,9 @@
     "text": "AFTER ROLLING ATTACK DICE, YOU MAY SPEND 1 ENERGY TO INCREASE 1 DIE BY 1.",
     "effects": [
       {
-        "type": "text"
+        "type": "dieControl",
+        "mode": "boost",
+        "energy": 1
       }
     ]
   },
@@ -286,7 +294,8 @@
     "text": "YOU MAY SPEND HEAT FOR MOVEMENT INSTEAD OF ENERGY.",
     "effects": [
       {
-        "type": "text"
+        "type": "moveWithStatus",
+        "status": "heat"
       }
     ]
   },
@@ -303,7 +312,10 @@
     "text": "WHEN YOU REACH 2 HP OR LESS, GAIN 1 SHIELD. USAGE: 1",
     "effects": [
       {
-        "type": "text"
+        "type": "gainShield",
+        "when": "low-hp",
+        "hp": 2,
+        "usage": 1
       }
     ]
   },
@@ -320,7 +332,10 @@
     "text": "AT THE START OF THE ACTION PHASE EACH ENEMY UNIT IN RANGE 3 OF THIS UNIT GAINS 1 SLOW.",
     "effects": [
       {
-        "type": "text"
+        "type": "statusAura",
+        "range": 3,
+        "status": "slow",
+        "count": 1
       }
     ]
   },
@@ -350,7 +365,8 @@
     "text": "WHEN AN ALLY WITHIN RANGE 2 TAKES DAMAGE, THIS UNIT MAY TAKE 1 DAMAGE TO LESSEN THE TARGET DAMAGE BY 1.",
     "effects": [
       {
-        "type": "text"
+        "type": "guard",
+        "range": 2
       }
     ]
   },
@@ -456,7 +472,9 @@
     "text": "GAIN +1 SHIELD FOR EACH DOWNED ALLY UNIT.",
     "effects": [
       {
-        "type": "text"
+        "type": "defenseBonus",
+        "amount": 1,
+        "when": "per-downed-ally"
       }
     ]
   },
@@ -535,7 +553,9 @@
     "text": "GAIN +1 SHIELD IF YOU HAVE BLEED.",
     "effects": [
       {
-        "type": "text"
+        "type": "defenseBonus",
+        "amount": 1,
+        "when": "has-bleed"
       }
     ]
   },
@@ -552,7 +572,9 @@
     "text": "WHEN AN ALLY UNIT IS DOWNED, YOU MAY RAISE THEM TO 1 HP. USAGE: 1",
     "effects": [
       {
-        "type": "text"
+        "type": "raiseAlly",
+        "hp": 1,
+        "usage": 1
       }
     ]
   },
@@ -601,7 +623,10 @@
     "text": "IF AN ALLY UNIT WITHIN RANGE 5 TAKES DAMAGE, COUNTER WITH [1] -1.",
     "effects": [
       {
-        "type": "text"
+        "type": "overwatch",
+        "range": 5,
+        "dice": 1,
+        "modifier": -1
       }
     ]
   },
@@ -655,7 +680,9 @@
     "text": "AFTER TAKING DAMAGE, YOU MAY MAKE A 2 MOVEMENT. EXHAUST",
     "effects": [
       {
-        "type": "text"
+        "type": "damagedMove",
+        "spaces": 2,
+        "exhaust": true
       }
     ]
   },
@@ -673,7 +700,8 @@
     "text": "AFTER AN ATTACK IS ROLLED AGAINST THIS UNIT, YOU MAY FORCE THE OPPONENT TO REROLL 1 DIE OF YOUR CHOICE. EXHAUST",
     "effects": [
       {
-        "type": "text"
+        "type": "forceReroll",
+        "exhaust": true
       }
     ]
   },
@@ -719,7 +747,8 @@
     "text": "AT THE END OF YOUR ACTIVATION, THIS UNIT MAY MAKE A 1 MOVEMENT.",
     "effects": [
       {
-        "type": "text"
+        "type": "endMove",
+        "spaces": 1
       }
     ]
   },
@@ -911,7 +940,9 @@
     "text": "AFTER MAKING A ATTACK, YOU MAY REROLL 1 DIE. EXHAUST",
     "effects": [
       {
-        "type": "text"
+        "type": "dieControl",
+        "mode": "reroll",
+        "exhaust": true
       }
     ]
   },
@@ -923,7 +954,12 @@
     "text": "MELEE ATTACKS DEAL +1 BLEED.",
     "effects": [
       {
-        "type": "text"
+        "type": "strike",
+        "kind": "melee",
+        "onHit": {
+          "status": "bleed",
+          "count": 1
+        }
       }
     ]
   },
@@ -1040,7 +1076,8 @@
     "text": "AFTER ROLLING FOR ATTACK, IF A CRIT IS ROLLED DEAL +1 DAMAGE.",
     "effects": [
       {
-        "type": "text"
+        "type": "strike",
+        "critDamage": 1
       }
     ]
   },
@@ -1092,7 +1129,12 @@
     "text": "WHEN MAKING A MELEE ATTACK, IF A CRIT IS ROLLED, ENEMY GAINS STUNNED.",
     "effects": [
       {
-        "type": "text"
+        "type": "strike",
+        "kind": "melee",
+        "onCrit": {
+          "status": "stunned",
+          "count": 1
+        }
       }
     ]
   },
@@ -1109,7 +1151,9 @@
     "text": "AFTER ROLLING AN ATTACK, YOU MAY TURN 1 DIE TO 6. EXHAUST",
     "effects": [
       {
-        "type": "text"
+        "type": "dieControl",
+        "mode": "six",
+        "exhaust": true
       }
     ]
   },
@@ -1126,7 +1170,9 @@
     "text": "GAIN +1 SHIELD AGAINST RANGED ATTACKS.",
     "effects": [
       {
-        "type": "text"
+        "type": "defenseBonus",
+        "amount": 1,
+        "when": "ranged-attack"
       }
     ]
   }

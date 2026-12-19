@@ -1,7 +1,7 @@
-import { allStatuses, gameConstants, getCharacter, getEpic } from '../content/bundle.js'
+import { allStatuses, gameConstants, getCharacter, getEpic, getUpgrade } from '../content/bundle.js'
 import { resolveAttackDice, resolveHealDice, rollD6 } from '../engine/combat.js'
 import { applyBleedDamage, refreshPhase } from '../engine/recovery.js'
-import type { Ability, EpicCard, Faction, Pos, StatusId, TeamList, UnitState } from '../types.js'
+import type { Ability, DieControlMode, EpicCard, Faction, Pos, StatusId, TeamList, UnitState, UpgradeLimits } from '../types.js'
 import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
   cellKey,
@@ -33,6 +33,8 @@ import {
   rangeBetween,
   unitAbilities,
   unitTraits,
+  upgradeReady,
+  upgradeRules,
 } from './rules.js'
 import {
   areaTargets,
@@ -43,7 +45,12 @@ import {
   consumeError,
   corruptedCount,
   createTerrainError,
+  currentReaction,
+  dieControls,
   effectiveDefense,
+  grantedMoveCells,
+  moveTokens,
+  reactionMoveCells,
   terrainName,
   terrainTargetingError,
   findUnit,
@@ -83,6 +90,8 @@ import {
   type MatchEndReason,
   type MatchState,
   type MatchWinner,
+  type Reaction,
+  type ReactionKind,
   type SetupStep,
 } from './state.js'
 
@@ -125,8 +134,11 @@ type HandlerResult = string | void
 export function applyAction(state: MatchState, action: MatchAction, ctx: MatchContext): ApplyResult {
   const tx: Tx = { s: clonePlain(state), ctx, events: [] }
   const denied = actionGuardError(state, action, ctx.actor ?? null)
-  if (denied) return { ok: false, error: denied, state: tx.s, events: [] }
-  const error = handle(tx, action) ?? endAfterFinalShot(tx)
+  if (denied) {
+    if (currentReaction(state)) log(tx, denied)
+    return { ok: false, error: denied, state: tx.s, events: [] }
+  }
+  const error = handle(tx, action) ?? settle(tx)
   if (typeof error === 'string') return { ok: false, error, state: tx.s, events: tx.events }
   return { ok: true, state: tx.s, events: tx.events }
 }
@@ -157,6 +169,7 @@ const TURN_ACTIONS: readonly MatchActionType[] = [
   'useAbility',
   'rollAttack',
   'rerollDice',
+  'changeDie',
   'resolveRoll',
   'defend',
   'objectiveAction',
@@ -180,6 +193,14 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if (SETUP_ACTIONS.includes(t) && state.status !== 'setup') return 'Not in setup.'
   if ((TURN_ACTIONS.includes(t) || TRACKER_ACTIONS.includes(t)) && state.status !== 'playing') {
     return 'The match is not in play.'
+  }
+  const reaction = currentReaction(state)
+  if (action.type === 'react') {
+    if (!reaction) return 'There is nothing to react to.'
+    if (actor !== null && findUnit(state, reaction.unitId)?.seat !== actor) return 'The other player decides about that.'
+  } else if (reaction && (TURN_ACTIONS.includes(t) || TRACKER_ACTIONS.includes(t) || t === 'chooseShield')) {
+    const u = findUnit(state, reaction.unitId)
+    return `Waiting for ${u ? playerLabel(state, u.seat) : 'a player'} to decide about ${reactionName(reaction)}.`
   }
   if (actor === null) return null
   if (TURN_ACTIONS.includes(t) && actor !== state.activeSeat) return `It is Player ${state.activeSeat}'s turn.`
@@ -280,7 +301,7 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
     case 'dropObjective':
       return dropObjective(tx, action.objectiveId, action.x, action.y)
     case 'moveUnit':
-      return moveUnit(tx, action.unitId, action.x, action.y)
+      return moveUnit(tx, action.unitId, action.x, action.y, action.useTokens ?? false)
     case 'useAbility':
       return useAbility(tx, action.unitId, action.abilityId, action.targetUnitId ?? null, {
         terrainId: action.targetTerrainId ?? null,
@@ -291,6 +312,10 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       })
     case 'rerollDice':
       return rerollDice(tx, action.indices)
+    case 'changeDie':
+      return changeDie(tx, action.mode, action.index)
+    case 'react':
+      return react(tx, action)
     case 'resolveRoll':
       return resolveRoll(tx, action.chosenUnitId ?? null, action.removeStatus ?? null)
     case 'chooseShield':
@@ -682,6 +707,22 @@ function beginPlay(tx: Tx) {
   s.objectiveTokens = { A: 0, B: 0 }
   s.winner = null
   s.endReason = null
+  startActionPhase(tx)
+}
+
+/** Frozen Aura: "At the start of the Action Phase each enemy unit in Range 3 gains 1 Slow." */
+function startActionPhase(tx: Tx) {
+  for (const src of tx.s.units) {
+    if (src.downed) continue
+    for (const { name, effect } of upgradeRules(src, 'statusAura')) {
+      for (const u of tx.s.units) {
+        if (u.seat === src.seat || u.downed || rangeBetween(src.pos, u.pos) > effect.range) continue
+        if ((u.statuses[effect.status] ?? 0) >= statusCap(effect.status)) continue
+        log(tx, `${name} (${charName(src)}) reaches ${charName(u)}.`)
+        changeStatus(tx, u, effect.status, effect.count)
+      }
+    }
+  }
 }
 
 /** The scenario's starting player for round 1 (18-scenarios), defaulting to A. */
@@ -734,6 +775,7 @@ function spendActionEnergy(tx: Tx, u: UnitState, amount: number) {
   // Slow: cannot take free movement.
   act.freeBudget = u.statuses.slow ? 0 : u.freeMoveRemaining
   act.energyBudget = u.energy
+  act.moveTokens = 0
   act.abilityEnergySpent += amount
 }
 
@@ -764,16 +806,6 @@ function rejectIfBusy(tx: Tx): string | undefined {
   }
 }
 
-/**
- * No One Escapes Me: the shot is taken "at the end of activation", so the activation ends once
- * it resolves. A token dropped by its target is placed first.
- */
-function endAfterFinalShot(tx: Tx): HandlerResult {
-  const s = tx.s
-  if (s.status !== 'playing' || !s.activation?.ending || s.lastRoll?.pending || s.pendingDrops?.length) return
-  return endActivation(tx, s.activation.unitId)
-}
-
 /** Put a unit on a square, at the height of any terrain there, with the tokens it carries. */
 function placeUnit(s: MatchState, u: UnitState, x: number, y: number) {
   // A Flight unit can end on top of terrain (10-movement), standing at its height.
@@ -786,7 +818,7 @@ function placeUnit(s: MatchState, u: UnitState, x: number, y: number) {
   }
 }
 
-function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
+function moveUnit(tx: Tx, unitId: string, x: number, y: number, useTokens: boolean): HandlerResult {
   const s = tx.s
   const u = findUnit(s, unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
@@ -803,15 +835,26 @@ function moveUnit(tx: Tx, unitId: string, x: number, y: number): HandlerResult {
   beginActivation(tx, u)
   const act = s.activation!
   const freeUsed = Math.min(act.freeBudget, cost)
-  const energyUsed = Math.max(0, cost - act.freeBudget)
+  const paid = Math.max(0, cost - act.freeBudget)
   const energyAvail = act.energyBudget
-  if (energyUsed > energyAvail) return 'Not enough energy to move there.'
+  // Fire Boost: "You may spend Heat for movement instead of Energy."
+  const token = upgradeRules(u, 'moveWithStatus')[0]?.effect.status
+  const tokensAvail = moveTokens(u) + (act.moveTokens ?? 0)
+  if (paid > energyAvail + tokensAvail) return 'Not enough energy to move there.'
+  const tokensUsed = useTokens ? Math.min(tokensAvail, paid) : Math.max(0, paid - energyAvail)
+  const energyUsed = paid - tokensUsed
   u.freeMoveRemaining = act.freeBudget - freeUsed
   u.energy = energyAvail - energyUsed
+  if (token) {
+    if (tokensAvail > tokensUsed) u.statuses[token] = tokensAvail - tokensUsed
+    else delete u.statuses[token]
+    act.moveTokens = tokensUsed
+  }
   placeUnit(s, u, sx, sy)
   const parts: string[] = []
   if (freeUsed) parts.push(`${freeUsed} free`)
   if (energyUsed) parts.push(`${energyUsed} EN`)
+  if (tokensUsed) parts.push(`${tokensUsed} ${token}`)
   log(tx, `${charName(u)} moved to ${sx},${sy}${parts.length ? ` (${parts.join(' + ')} from start)` : ' (back to start)'}`)
   tx.events.push({ type: 'unitMoved', unitId: u.id, x: sx, y: sy, freeUsed, energyUsed })
 }
@@ -863,20 +906,23 @@ function scoreRoll(roll: DiceRollView): void {
     roll.damage = healed
     return
   }
-  roll.modified = roll.faces.map((f) => f + roll.modifier)
+  const bonus = roll.bonus
+  roll.modified = roll.faces.map((f, i) => f + roll.modifier + (bonus?.[i] ?? 0))
   const targets = roll.targets ?? []
   if (!targets.length) {
     // Untargeted generic roll: scored against a reference Defense only.
-    const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, defense: roll.defense ?? 3, armor: 0 })
+    const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, bonus, defense: roll.defense ?? 3, armor: 0 })
     roll.hits = r.hits
     roll.damage = r.suggestedDamage
     return
   }
   for (const t of targets) {
     if (t.shield && t.baseDefense !== undefined) t.defense = t.baseDefense + (roll.crits.length ? 0 : 1)
-    const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, defense: t.defense, armor: t.armor })
+    const r = resolveAttackDice({ faces: roll.faces, modifier: roll.modifier, bonus, defense: t.defense, armor: t.armor })
     t.hits = r.hits
-    t.damage = r.suggestedDamage
+    // Spiked Hammer: "If a crit is rolled deal +1 damage" (Armor still reduces the total).
+    const extra = roll.crits.length ? (roll.critDamage ?? 0) : 0
+    t.damage = extra ? Math.max(0, r.hits + extra - t.armor) : r.suggestedDamage
   }
   roll.hits = Math.max(...targets.map((t) => t.hits))
   roll.damage = targets.reduce((sum, t) => sum + t.damage, 0)
@@ -887,8 +933,8 @@ function scoreRoll(roll: DiceRollView): void {
 }
 
 /** Declare `target` as the target of an attack. Its Shield is its player's choice (`throwOrAsk`). */
-function declareTarget(tx: Tx, target: UnitState, attacker?: UnitState | null): RollTarget {
-  const defense = effectiveDefense(tx.s, target)
+function declareTarget(tx: Tx, target: UnitState, attacker: UnitState | null, kind: Ability['kind']): RollTarget {
+  const defense = effectiveDefense(tx.s, target, kind)
   let armor = unitTraits(target).armor
   // Wolffe: "When attacking a target at Range 5 or farther, ignore Armor."
   const far = attacker ? passiveEffects(attacker).ignoreArmorFromRange : undefined
@@ -907,6 +953,9 @@ function throwOrAsk(tx: Tx, roll: DiceRollView, dice: number): HandlerResult {
   const s = tx.s
   s.lastRoll = roll
   roll.dice = dice
+  const roller = findUnit(s, roll.unitId)
+  const critDamage = roller ? strikesOf(roller, roll).reduce((sum, e) => sum + (e.critDamage ?? 0), 0) : 0
+  if (critDamage) roll.critDamage = critDamage
   const shielded = (roll.targets ?? []).filter((t) => !t.terrain && findUnit(s, t.unitId)?.statuses.shield)
   if (!shielded.length) return throwDice(tx)
   scoreRoll(roll)
@@ -916,6 +965,14 @@ function throwOrAsk(tx: Tx, roll: DiceRollView, dice: number): HandlerResult {
     const u = findUnit(s, t.unitId)!
     log(tx, `${roll.abilityName} targets ${charName(u)}: ${playerLabel(s, u.seat)} may spend its Shield (+1 Defense).`)
   }
+}
+
+/** The roller's upgrade effects that apply to this attack (Serrated Knife, Stunning Strike, Spiked Hammer). */
+function strikesOf(u: UnitState, roll: DiceRollView) {
+  if (roll.kind !== 'melee' && roll.kind !== 'ranged') return []
+  return upgradeRules(u, 'strike')
+    .map((r) => r.effect)
+    .filter((e) => !e.kind || e.kind === roll.kind)
 }
 
 /** Throw the dice of the declared roll, then leave it open for rerolls or resolve it. */
@@ -931,7 +988,7 @@ function throwDice(tx: Tx): HandlerResult {
   logRoll(tx, roll, roll.followUp === 'counter' ? '(Counter)' : roll.followUp === 'splash' ? '(splash)' : `(−${roll.energySpent} EN)`)
   tx.events.push({ type: 'diceRolled', unitId: u.id, roll })
   // Counter attacks have no rerolls.
-  if (roll.pending && (roll.followUp === 'counter' || (!canAffordReroll(u) && !chooseNeeded(s, roll)))) {
+  if (roll.pending && (roll.followUp === 'counter' || !diceOpen(s, u, roll))) {
     return resolveRoll(tx, null)
   }
 }
@@ -1151,6 +1208,7 @@ function resolveAbility(
     if (ability.usage !== undefined) u.usesSpent = { ...u.usesSpent, [ability.id]: (u.usesSpent?.[ability.id] ?? 0) + 1 }
   }
   const isAttack = ability.kind === 'melee' || ability.kind === 'ranged'
+  if (isAttack && !opts.untargeted) u.attackedRound = s.round
   // Stealth: "When this unit makes an attack, remove this token."
   if (isAttack && !opts.untargeted && u.statuses.stealth) {
     delete u.statuses.stealth
@@ -1230,7 +1288,7 @@ function resolveAbility(
       { unitId: terrainTarget.id, terrain: true, defense: BREAKABLE_DEFENSE, armor: 0, hits: 0, damage: 0 },
     ]
   } else if (isAttack || ability.blast) {
-    roll.targets = targets.map((t) => declareTarget(tx, t, u))
+    roll.targets = targets.map((t) => declareTarget(tx, t, u, ability.kind))
     if (!targets.length) roll.defense = 3
     if (ability.choose) roll.choose = { ...ability.choose }
   }
@@ -1261,7 +1319,11 @@ function canAffordReroll(u: UnitState): boolean {
   return u.energy >= gameConstants.rerollEnergyCost
 }
 
-/** Whether resolving needs the attacker to pick who gets the `choose` effect. */
+/** Whether the roller still has something to decide: a reroll, an upgrade, or a choice. */
+function diceOpen(s: MatchState, u: UnitState, roll: DiceRollView): boolean {
+  return canAffordReroll(u) || dieControls(s).length > 0 || chooseNeeded(s, roll)
+}
+
 /** Whether resolving waits for the player: a Timber! choice or a Divinity token removal. */
 function chooseNeeded(s: MatchState, roll: DiceRollView): boolean {
   if (roll.cleanse) {
@@ -1277,6 +1339,7 @@ function rerollDice(tx: Tx, indices: number[]): HandlerResult {
   const roll = s.lastRoll
   if (!roll?.pending) return 'There is no roll to reroll.'
   if (roll.awaitingShield) return AWAITING_SHIELD
+  if (roll.locked) return 'The dice can no longer be changed.'
   const u = findUnit(s, roll.unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
   const unique = [...new Set(indices)]
@@ -1301,7 +1364,40 @@ function rerollDice(tx: Tx, indices: number[]): HandlerResult {
     `${charName(u)} rerolled [${before.join(', ')}] → [${fresh.join(', ')}] (−${cost} EN): ${roll.kind === 'heal' ? `${roll.damage} heal` : `${roll.damage} damage`}`,
   )
   tx.events.push({ type: 'diceRerolled', unitId: u.id, indices: unique, roll: clonePlain(roll) })
-  if (!canAffordReroll(u) && !chooseNeeded(s, roll)) return resolveRoll(tx, null)
+  if (!diceOpen(s, u, roll)) return resolveRoll(tx, null)
+}
+
+/** Record a use of an upgrade with Exhaust or Usage:X. */
+function spendUpgrade(u: UnitState, id: string, limits: UpgradeLimits) {
+  if (limits.exhaust) u.exhausted = [...u.exhausted, id]
+  if (limits.usage !== undefined) u.usesSpent = { ...u.usesSpent, [id]: (u.usesSpent?.[id] ?? 0) + 1 }
+}
+
+/** Damage Boost (+1 to a die), Scope (free reroll) or Syun-Te (turn a die to 6). */
+function changeDie(tx: Tx, mode: DieControlMode, index: number): HandlerResult {
+  const s = tx.s
+  const roll = s.lastRoll
+  if (!roll?.pending) return 'There is no roll to change.'
+  const rule = dieControls(s).find((r) => r.mode === mode)
+  const u = findUnit(s, roll.unitId)
+  if (!rule || !u || !canActWith(s, u)) return 'That upgrade cannot be used on this roll.'
+  if (!Number.isInteger(index) || index < 0 || index >= roll.faces.length) return 'Choose 1 die.'
+  const cost = rule.effect.energy ?? 0
+  if (cost) {
+    spendActionEnergy(tx, u, cost)
+    roll.energySpent += cost
+  }
+  spendUpgrade(u, rule.id, rule.effect)
+  const before = roll.faces[index]
+  if (mode === 'boost') {
+    roll.diceUpgrades = [...(roll.diceUpgrades ?? []), rule.id]
+    roll.bonus = roll.faces.map((_, i) => (roll.bonus?.[i] ?? 0) + (i === index ? 1 : 0))
+  } else roll.faces[index] = mode === 'six' ? 6 : rollD6(1, tx.ctx.rng)[0]
+  scoreRoll(roll)
+  const change = mode === 'boost' ? `${before} gets +1` : `${before} → ${roll.faces[index]}`
+  log(tx, `${charName(u)} uses ${rule.name}: ${change}${cost ? ` (−${cost} EN)` : ''}. ${roll.damage} damage.`)
+  tx.events.push({ type: 'diceRerolled', unitId: u.id, indices: [index], roll: clonePlain(roll) })
+  if (!diceOpen(s, u, roll)) return resolveRoll(tx, null)
 }
 
 /**
@@ -1350,10 +1446,22 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
       chosen = chosenUnitId
     }
   }
+  // The attacker is done. Defenders' upgrades come next; `settle` resumes here afterwards.
+  if (chosen) roll.chosenUnitId = chosen
+  if (!roll.locked) {
+    roll.locked = true
+    if (askReactions(tx, forcedRerolls(s, roll))) return
+  }
+  if (!roll.guarded) {
+    roll.guarded = true
+    if (askReactions(tx, guardians(s, roll))) return
+  }
   roll.pending = false
   const ability = source ? unitAbilities(source).find((a) => a.id === roll.abilityId) ?? null : null
   const crit = roll.crits.length > 0
+  const strikes = source ? strikesOf(source, roll) : []
   const struck: UnitState[] = []
+  const hurt: UnitState[] = []
   for (const t of roll.targets ?? []) {
     if (t.terrain) {
       damageTerrain(tx, t.unitId, t.damage)
@@ -1385,6 +1493,11 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
     if (t.hits > 0 && target.hp > 0) {
       for (const g of ability?.onHit ?? []) changeStatus(tx, target, g.status, g.count)
       if (crit) for (const g of ability?.onCrit ?? []) changeStatus(tx, target, g.status, g.count)
+      for (const e of strikes) {
+        if (e.onHit) changeStatus(tx, target, e.onHit.status, e.onHit.count)
+        // A target that is already Stunned simply stays Stunned.
+        if (crit && e.onCrit && !target.statuses[e.onCrit.status]) changeStatus(tx, target, e.onCrit.status, e.onCrit.count)
+      }
       if (roll.choose && chosen === target.id) changeStatus(tx, target, roll.choose.status, roll.choose.count)
     }
     if (target.hp === 0) {
@@ -1400,6 +1513,10 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
       }
     }
     struck.push(target)
+    if (dealt > 0) {
+      hurt.push(target)
+      afterDamage(tx, target)
+    }
   }
   // Divinity: "If the attack deals damage, heal this unit for [1]."
   const dealtAny = struck.some((t) => (roll.targets ?? []).some((rt) => rt.unitId === t.id && rt.damage > 0))
@@ -1413,6 +1530,16 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
   if (source && roll.followUp !== 'counter' && !ability?.noCounter) {
     for (const defender of struck) {
       if (unitTraits(defender).counter) next.push({ type: 'counter', defenderId: defender.id, attackerId: source.id })
+    }
+  }
+  // Overwatch: "If an ally unit within Range 5 takes damage, Counter with [1] -1."
+  if (source && roll.followUp !== 'counter' && !ability?.noCounter && (roll.kind === 'melee' || roll.kind === 'ranged')) {
+    for (const w of s.units) {
+      const rule = upgradeRules(w, 'overwatch')[0]
+      if (!rule || w.downed || w.seat === source.seat) continue
+      if (hurt.some((t) => t.id !== w.id && t.seat === w.seat && rangeBetween(w.pos, t.pos) <= rule.effect.range)) {
+        next.push({ type: 'overwatch', defenderId: w.id, attackerId: source.id })
+      }
     }
   }
   // Splash: roll the same attack against each other unit in range of the target.
@@ -1434,10 +1561,10 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
 /** Make the queued Counter and splash attacks, stopping whenever one waits on a player. */
 function runFollowUps(tx: Tx): HandlerResult {
   const s = tx.s
-  while (s.followUps?.length && s.status === 'playing' && !s.lastRoll?.pending) {
+  while (s.followUps?.length && s.status === 'playing' && !s.lastRoll?.pending && !s.reactions?.length) {
     const [next, ...rest] = s.followUps
     s.followUps = rest
-    const err = next.type === 'counter' ? counterAttack(tx, next.defenderId, next.attackerId) : splashAttack(tx, next)
+    const err = next.type === 'splash' ? splashAttack(tx, next) : counterAttack(tx, next.defenderId, next.attackerId, next.type)
     if (err) return err
   }
 }
@@ -1474,22 +1601,36 @@ function splashAttack(tx: Tx, next: Extract<FollowUp, { type: 'splash' }>): Hand
       unitId: source.id,
       abilityId: ability.id,
       targetUnitId: hit.length === 1 ? hit[0].id : null,
-      targets: hit.map((o) => declareTarget(tx, o, source)),
+      targets: hit.map((o) => declareTarget(tx, o, source, ability.kind)),
       followUp: 'splash',
     },
     ability.dice,
   )
 }
 
-/** A Counter attack: the defender's basic attack, rolled and applied at once (no rerolls). */
-function counterAttack(tx: Tx, defenderId: string, attackerId: string): HandlerResult {
+/** Overwatch's attack. Its card prints no range for it, so it reaches as far as it watches. */
+function overwatchAbility(u: UnitState): Ability | undefined {
+  const rule = upgradeRules(u, 'overwatch')[0]
+  if (!rule) return undefined
+  const { range, dice, modifier } = rule.effect
+  return { id: rule.id, name: rule.name, kind: 'ranged', dice, modifier, energy: 0, range: { min: 0, max: range } }
+}
+
+/**
+ * A Counter attack: the defender's basic attack (or Overwatch's), rolled and applied at once
+ * (no rerolls).
+ */
+function counterAttack(tx: Tx, defenderId: string, attackerId: string, type: 'counter' | 'overwatch'): HandlerResult {
   const s = tx.s
   const defender = findUnit(s, defenderId)
   const attacker = findUnit(s, attackerId)
   if (!defender || defender.downed || !attacker || attacker.downed) return
-  const basic = unitAbilities(defender).find(
-    (a) => a.id === 'basic-attack' && (a.kind === 'melee' || a.kind === 'ranged') && a.dice > 0,
-  )
+  const basic =
+    type === 'overwatch'
+      ? overwatchAbility(defender)
+      : unitAbilities(defender).find(
+          (a) => a.id === 'basic-attack' && (a.kind === 'melee' || a.kind === 'ranged') && a.dice > 0,
+        )
   if (!basic) return
   // "If the Attacker is outside the Defender's basic attack range, the attack cannot be made."
   const reason = targetingError(s, defender, basic, attacker)
@@ -1497,6 +1638,7 @@ function counterAttack(tx: Tx, defenderId: string, attackerId: string): HandlerR
     log(tx, `${charName(defender)} cannot Counter: ${reason}`)
     return
   }
+  defender.attackedRound = s.round
   return throwOrAsk(
     tx,
     {
@@ -1513,11 +1655,235 @@ function counterAttack(tx: Tx, defenderId: string, attackerId: string): HandlerR
       unitId: defender.id,
       abilityId: basic.id,
       targetUnitId: attacker.id,
-      targets: [declareTarget(tx, attacker, defender)],
+      targets: [declareTarget(tx, attacker, defender, basic.kind)],
       followUp: 'counter',
     },
     basic.dice,
   )
+}
+
+// ---------------------------------------------------------------------------
+// Reactions: optional upgrade effects that wait for their player
+
+const REACTION_NAMES: Record<ReactionKind, string> = {
+  reroll: 'a reroll',
+  guard: 'taking damage for an ally',
+  raise: 'raising an ally',
+  move: 'a move',
+}
+
+function reactionName(r: Reaction): string {
+  return getUpgrade(r.upgradeId)?.name ?? REACTION_NAMES[r.kind]
+}
+
+/** Queue reactions. Returns whether play now waits for one. */
+function askReactions(tx: Tx, reactions: Reaction[]): boolean {
+  if (reactions.length) tx.s.reactions = [...(tx.s.reactions ?? []), ...reactions]
+  dropStaleReactions(tx.s)
+  return Boolean(tx.s.reactions?.length)
+}
+
+/** Forget reactions that are no longer possible (the unit was Downed, the damage is gone...). */
+function dropStaleReactions(s: MatchState) {
+  if (!s.reactions) return
+  s.reactions = s.status === 'playing' ? s.reactions.filter((r) => reactionOpen(s, r)) : []
+  if (!s.reactions.length) delete s.reactions
+}
+
+function reactionOpen(s: MatchState, r: Reaction): boolean {
+  const u = findUnit(s, r.unitId)
+  if (!u || u.downed || !upgradeReady(u, { id: r.upgradeId, effect: reactionLimits(r) })) return false
+  switch (r.kind) {
+    case 'reroll':
+      return (s.lastRoll?.targets ?? []).some((t) => t.unitId === u.id && t.hits > 0)
+    case 'guard':
+      return (s.lastRoll?.targets ?? []).some((t) => t.unitId === r.targetId && t.damage > 0)
+    case 'raise': {
+      const t = findUnit(s, r.targetId)
+      return Boolean(t?.downed && !t.removed && !s.units.some((o) => !o.downed && o.pos.x === t.pos.x && o.pos.y === t.pos.y))
+    }
+    case 'move':
+      return grantedMoveCells(s, u, r.spaces).length > 0
+  }
+}
+
+/** Exhaust / Usage of the upgrade behind a reaction. */
+function reactionLimits(r: Reaction): UpgradeLimits {
+  const e = getUpgrade(r.upgradeId)?.effects.find(
+    (x) => x.type === 'forceReroll' || x.type === 'damagedMove' || x.type === 'raiseAlly',
+  )
+  return (e as UpgradeLimits | undefined) ?? {}
+}
+
+/** Quick Step: each attacked unit that was hit may force a reroll of 1 die. */
+function forcedRerolls(s: MatchState, roll: DiceRollView): Reaction[] {
+  if (roll.kind !== 'melee' && roll.kind !== 'ranged') return []
+  return (roll.targets ?? []).flatMap((t) => {
+    const u = t.terrain ? null : findUnit(s, t.unitId)
+    return u ? upgradeRules(u, 'forceReroll').map((r): Reaction => ({ kind: 'reroll', unitId: u.id, upgradeId: r.id })) : []
+  })
+}
+
+/** Guardian: allies near each damaged target may take 1 damage for it. */
+function guardians(s: MatchState, roll: DiceRollView): Reaction[] {
+  return (roll.targets ?? []).flatMap((t) => {
+    const target = t.terrain || t.damage <= 0 ? null : findUnit(s, t.unitId)
+    if (!target || target.downed) return []
+    return s.units
+      .filter((g) => g.seat === target.seat && g.id !== target.id && !g.downed)
+      .flatMap((g) =>
+        upgradeRules(g, 'guard')
+          .filter((r) => rangeBetween(g.pos, target.pos) <= r.effect.range)
+          .map((r): Reaction => ({ kind: 'guard', unitId: g.id, upgradeId: r.id, targetId: target.id })),
+      )
+  })
+}
+
+/**
+ * A standing unit took damage. Focused Energy: "When you reach 2 HP or less, gain 1 Shield."
+ * Quick Escape: "After taking damage, you may make a 2 Movement."
+ */
+function afterDamage(tx: Tx, u: UnitState) {
+  if (u.downed || u.hp <= 0) return
+  for (const r of upgradeRules(u, 'gainShield')) {
+    // A unit holds at most 1 Shield, so one that has it keeps the use for later.
+    if (r.effect.when !== 'low-hp' || u.hp > (r.effect.hp ?? 0) || u.statuses.shield || !upgradeReady(u, r)) continue
+    spendUpgrade(u, r.id, r.effect)
+    log(tx, `${charName(u)} uses ${r.name}.`)
+    changeStatus(tx, u, 'shield', 1)
+  }
+  const recovered = tx.s.phase === 'recovery'
+  askReactions(
+    tx,
+    upgradeRules(u, 'damagedMove').map((r) => ({ kind: 'move', unitId: u.id, upgradeId: r.id, spaces: r.effect.spaces, recovered })),
+  )
+}
+
+/** Caution and Not On My Watch: what allies do when `u` is Downed. */
+function afterDowned(tx: Tx, u: UnitState) {
+  const s = tx.s
+  const recovered = s.phase === 'recovery'
+  for (const ally of s.units) {
+    if (ally.seat !== u.seat || ally.id === u.id || ally.downed) continue
+    for (const r of upgradeRules(ally, 'gainShield')) {
+      if (r.effect.when !== 'ally-downed' || ally.statuses.shield || !upgradeReady(ally, r)) continue
+      spendUpgrade(ally, r.id, r.effect)
+      changeStatus(tx, ally, 'shield', 1)
+    }
+    askReactions(
+      tx,
+      upgradeRules(ally, 'raiseAlly').map((r) => ({
+        kind: 'raise',
+        unitId: ally.id,
+        upgradeId: r.id,
+        targetId: u.id,
+        hp: r.effect.hp,
+        recovered,
+      })),
+    )
+  }
+}
+
+/** Charge and Reposition: movement offered as the unit's activation ends. */
+function endMoves(s: MatchState, u: UnitState): Reaction[] {
+  if (u.downed) return []
+  return upgradeRules(u, 'endMove')
+    .filter((r) => !r.effect.ifNotAttacked || u.attackedRound !== s.round)
+    .map((r) => ({ kind: 'move', unitId: u.id, upgradeId: r.id, spaces: r.effect.spaces }))
+}
+
+/** Answer the oldest waiting reaction. `settle` then carries on with whatever it interrupted. */
+function react(tx: Tx, action: Extract<MatchAction, { type: 'react' }>): HandlerResult {
+  const s = tx.s
+  const r = currentReaction(s)
+  const u = findUnit(s, r?.unitId)
+  if (!r || !u || r.unitId !== action.unitId || r.kind !== action.kind) return 'That decision is not waiting.'
+  const name = reactionName(r)
+  const rest = () => {
+    s.reactions = s.reactions!.slice(1)
+  }
+  if (!action.use) {
+    rest()
+    log(tx, `${charName(u)} does not use ${name}.`)
+    return
+  }
+  const roll = s.lastRoll
+  switch (r.kind) {
+    case 'reroll': {
+      const i = action.index
+      if (!roll || i === null || i === undefined || !Number.isInteger(i) || i < 0 || i >= roll.faces.length) {
+        return 'Choose 1 die to reroll.'
+      }
+      const before = roll.faces[i]
+      roll.faces[i] = rollD6(1, tx.ctx.rng)[0]
+      scoreRoll(roll)
+      log(tx, `${charName(u)} uses ${name}: ${before} → ${roll.faces[i]}. ${roll.damage} damage.`)
+      tx.events.push({ type: 'diceRerolled', unitId: roll.unitId ?? u.id, indices: [i], roll: clonePlain(roll) })
+      break
+    }
+    case 'guard': {
+      const entry = roll?.targets?.find((t) => t.unitId === r.targetId)
+      if (!roll || !entry) return 'There is no damage to take.'
+      entry.damage -= 1
+      roll.damage -= 1
+      u.hp -= 1
+      log(tx, `${charName(u)} uses ${name}: takes 1 damage (${u.hp}/${u.maxHp} HP) for ${charName(findUnit(s, r.targetId)!)}.`)
+      tx.events.push({ type: 'unitDamaged', unitId: u.id, sourceUnitId: roll.unitId ?? null, damage: 1, hp: u.hp, cause: 'attack' })
+      rest()
+      if (u.hp === 0) downUnit(tx, u)
+      else afterDamage(tx, u)
+      return
+    }
+    case 'raise': {
+      const t = findUnit(s, r.targetId)!
+      t.downed = false
+      t.hp = Math.min(t.maxHp, r.hp)
+      // Downed by Bleed: it missed the Refresh Phase its team just had.
+      if (r.recovered) Object.assign(t, refreshUnits([t])[0])
+      log(tx, `${charName(u)} uses ${name}: ${charName(t)} is raised to ${t.hp} HP.`)
+      tx.events.push({ type: 'unitHealed', unitId: t.id, sourceUnitId: u.id, amount: t.hp, hp: t.hp })
+      break
+    }
+    case 'move': {
+      const cell = reactionMoveCells(s).find((c) => c.x === action.square?.x && c.y === action.square?.y)
+      if (!cell) return 'Square is out of reach.'
+      placeUnit(s, u, cell.x, cell.y)
+      // Moved during its own activation (by a Counter): later movement starts from here.
+      if (s.activation?.unitId === u.id) spendActionEnergy(tx, u, 0)
+      log(tx, `${charName(u)} uses ${name}: moved to ${cell.x},${cell.y}.`)
+      tx.events.push({ type: 'unitMoved', unitId: u.id, x: cell.x, y: cell.y, freeUsed: cell.cost, energyUsed: 0 })
+      break
+    }
+  }
+  // Bleed damage comes before units unexhaust, so that use of an Exhaust upgrade is already refreshed.
+  const limits = reactionLimits(r)
+  const { recovered } = r as { recovered?: boolean }
+  spendUpgrade(u, r.upgradeId, recovered ? { usage: limits.usage } : limits)
+  rest()
+}
+
+/**
+ * Carry on after an action until a player has something to decide: apply a roll its defenders
+ * have reacted to, make queued attacks, and finish an activation that is ending.
+ */
+function settle(tx: Tx): HandlerResult {
+  const s = tx.s
+  while (s.status === 'playing') {
+    dropStaleReactions(s)
+    if (s.reactions?.length) return
+    const roll = s.lastRoll
+    let err: HandlerResult
+    if (roll?.pending) {
+      if (!roll.locked) return
+      const candidates = chooseCandidates(s, roll)
+      // The damage changed, so the attacker has to choose again.
+      if (candidates.length > 1 && !candidates.includes(roll.chosenUnitId ?? '')) return
+      err = resolveRoll(tx, roll.chosenUnitId ?? null)
+    } else if (s.followUps?.length) err = runFollowUps(tx)
+    else if (s.activation?.ending && !s.pendingDrops?.length) err = endActivation(tx, s.activation.unitId)
+    else return
+    if (err) return err
+  }
 }
 
 /** Objective Action (08-unit-actions): spend Energy to claim a token in Range 1. */
@@ -1602,6 +1968,17 @@ function endActivation(tx: Tx, selectedUnitId: string | null): HandlerResult {
     log(tx, 'Choose one of your unactivated units, then end their activation.')
     return 'No unit to end the activation of.'
   }
+  if (!s.activation?.endMoves) {
+    const moves = endMoves(s, acting)
+    if (moves.length) {
+      // `settle` ends the activation once the movement is taken or skipped.
+      beginActivation(tx, acting)
+      s.activation!.ending = true
+      s.activation!.endMoves = true
+      s.pendingDrops = []
+      if (askReactions(tx, moves)) return
+    }
+  }
   acting.activated = true
   acting.freeMoveRemaining = 0
   // One With Shadows and No One Escapes Me last for this activation only.
@@ -1650,6 +2027,7 @@ function endRound(tx: Tx) {
     log(tx, `${charName(u)} bleeds for ${r.damage} (${r.hp}/${u.maxHp} HP).`)
     tx.events.push({ type: 'unitDamaged', unitId: u.id, sourceUnitId: null, damage: r.damage, hp: r.hp, cause: 'bleed' })
     if (r.downed) downUnit(tx, u)
+    else afterDamage(tx, u)
   }
 
   // Effects that last for the round are over.
@@ -1676,7 +2054,7 @@ function endRound(tx: Tx) {
     if (!keep.length || u.downed) continue
     kept.set(u.id, Object.fromEntries(keep.filter((k) => u.statuses[k]).map((k) => [k, u.statuses[k]])))
   }
-  s.units = refreshPhase(s.units, { constants: gameConstants, statusDefs: allStatuses, freeMovement: freeMovementFor })
+  s.units = refreshUnits(s.units)
   log(tx, 'Units unexhausted, Energy replenished, 1 of each status token removed.')
   for (const u of s.units) {
     const bonus = auraBonus.get(u.id)
@@ -1710,6 +2088,11 @@ function endRound(tx: Tx) {
   s.activeSeat = roundStartSeat(s, s.round)
   log(tx, `Round ${s.round} begins — ${playerLabel(s, s.activeSeat)} activates first.`)
   tx.events.push({ type: 'roundStarted', round: s.round, startingSeat: s.activeSeat })
+  startActionPhase(tx)
+}
+
+function refreshUnits(units: UnitState[]): UnitState[] {
+  return refreshPhase(units, { constants: gameConstants, statusDefs: allStatuses, freeMovement: freeMovementFor })
 }
 
 /**
@@ -1786,6 +2169,7 @@ function finish(tx: Tx, winner: MatchWinner, reason: MatchEndReason) {
   s.winner = winner
   s.endReason = reason
   s.activation = null
+  delete s.reactions
   if (s.lastRoll) s.lastRoll.pending = false
   const why = reason === 'wipeout' ? 'every unit on a team is Downed' : `${gameConstants.maxRounds} rounds played`
   const result = winner === 'draw' ? 'Draw' : `${playerLabel(s, winner)} wins`
@@ -1954,6 +2338,7 @@ function applyEpicEffects(tx: Tx, card: EpicCard, self: UnitState, choices: Epic
           log(tx, `${charName(u)} takes ${damage} damage from ${card.name} (${u.hp}/${u.maxHp} HP).`)
           tx.events.push({ type: 'unitDamaged', unitId: u.id, sourceUnitId: self.id, damage, hp: u.hp, cause: 'epic' })
           if (u.hp === 0) downUnit(tx, u)
+          else afterDamage(tx, u)
         }
         break
       case 'createTerrain':
@@ -2063,7 +2448,10 @@ function changeStatus(tx: Tx, u: UnitState, status: StatusId, delta: number): st
   if (next === 0) delete u.statuses[status]
   else u.statuses[status] = next
   // Stunned: remove all Energy.
-  if (status === 'stunned' && next > 0) u.energy = 0
+  if (status === 'stunned' && next > 0) {
+    u.energy = 0
+    if (tx.s.activation?.unitId === u.id) tx.s.activation.energyBudget = 0
+  }
   log(tx, `${charName(u)} ${next > current ? 'gains' : 'loses'} ${Math.abs(next - current)} ${status} (${next}).`)
   return undefined
 }
@@ -2125,6 +2513,7 @@ function downUnit(tx: Tx, u: UnitState) {
   }
   releaseObjectives(tx, u)
   drawEpic(tx, u.seat)
+  afterDowned(tx, u)
 }
 
 /**

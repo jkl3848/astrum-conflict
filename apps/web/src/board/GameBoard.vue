@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { TresCanvas } from '@tresjs/core'
+import { DirectionalLight, NoToneMapping } from 'three'
 import { useGameStore } from '../stores/game'
 import BoardGrid from './BoardGrid.vue'
 import BoardControls from './BoardControls.vue'
 import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
 import ShieldPrompt from '../ui/ShieldPrompt.vue'
+import ReactionPrompt from '../ui/ReactionPrompt.vue'
 import ActionToasts from '../ui/ActionToasts.vue'
 import ObjectiveToken from './ObjectiveToken.vue'
 import TerrainBlock from './TerrainBlock.vue'
+import EpicDeck from './EpicDeck.vue'
 import { BUILDING_COUNT, getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
@@ -56,6 +59,10 @@ const hint = computed(() => {
   }
   if (g.status !== 'playing') return `${MAP_SIZE}×${MAP_SIZE}`
   if (g.lastRoll?.awaitingShield) return 'An attacked unit has a Shield · Its player decides whether to spend it before the dice are rolled'
+  if (store.reaction) {
+    if (!store.canReact) return 'Waiting for the other player to decide about an upgrade'
+    return store.reaction.kind === 'move' ? 'Click a green square to move, or skip it' : 'Decide whether to use the upgrade'
+  }
   if (store.epicDraft) {
     return store.epicOptions?.square?.keys.length
       ? 'Playing an Epic Card · Click a highlighted square, or play it without one'
@@ -97,7 +104,11 @@ function onCell(x: number, y: number) {
   const g = store.game
   if (!g) return
   if (g.status === 'setup' && store.setupStep === 'deploy') {
-    store.deploySelectedTo(x, y)
+    const there = unitAt(x, y)
+    const moving = selectedUnit.value && store.canDeploySeat(selectedUnit.value.seat) ? selectedUnit.value : null
+    // A square held by an ally swaps the two; otherwise clicking a unit's square picks that unit.
+    if (there && there.seat !== moving?.seat) store.selectUnit(there.id)
+    else store.deploySelectedTo(x, y)
     return
   }
   if (g.status === 'setup' && store.setupStep === 'terrain') {
@@ -105,7 +116,9 @@ function onCell(x: number, y: number) {
     return
   }
   if (g.status === 'setup' && store.setupStep === 'objectives') {
+    const carrier = unitAt(x, y)
     if (g.scenarioId !== 'special-target') store.placeObjectiveAt(x, y)
+    else if (carrier) store.selectUnit(carrier.id)
     return
   }
   if (g.status === 'playing' && store.myPendingDrop) {
@@ -117,10 +130,29 @@ function onCell(x: number, y: number) {
     return
   }
   if (g.status !== 'playing') return
+  if (store.reaction) {
+    store.moveSelectedTo(x, y)
+    return
+  }
   if (store.chooseEpicSquare(x, y)) return
-  if (!store.selectedUnitId) return
   if (store.targetingAbility && store.targetSquare(x, y)) return
-  store.moveSelectedTo(x, y)
+  // A unit's square works like its figure, unless the selected unit can move there.
+  const there = unitAt(x, y)
+  if (there && !canReach(x, y)) {
+    store.selectUnit(there.id)
+    return
+  }
+  if (store.selectedUnitId) store.moveSelectedTo(x, y)
+}
+
+const unitAt = (x: number, y: number) => units.value.find((u) => u.pos.x === x && u.pos.y === y)
+const canReach = (x: number, y: number) => store.reachCells.some((c) => c.x === x && c.y === y)
+
+/** A figure was clicked. `behind` is the square it was covering under the pointer. */
+function onUnit(id: string, behind: { x: number; y: number } | null) {
+  // The selected figure must not get in the way of moving to a square it overlaps on screen.
+  if (id === store.selectedUnitId && behind && canReach(behind.x, behind.y)) onCell(behind.x, behind.y)
+  else store.selectUnit(id)
 }
 
 function onBuilding(id: string) {
@@ -142,21 +174,36 @@ const camPos: [number, number, number] = [
   camDist * Math.cos(camPolar),
   BOARD_CENTER + camDist * Math.sin(camPolar) * Math.cos(camAzimuth),
 ]
+
+// One lamp over the table. Its shadow camera has to cover the whole map, not just the origin.
+const lamp = new DirectionalLight('#fff8ef', 1.8)
+lamp.position.set(BOARD_CENTER + 9, 26, BOARD_CENTER + 5)
+lamp.target.position.set(BOARD_CENTER, 0, BOARD_CENTER)
+lamp.castShadow = true
+lamp.shadow.mapSize.set(2048, 2048)
+lamp.shadow.bias = -0.0006
+lamp.shadow.normalBias = 0.03
+const spread = MAP_SIZE * 0.78
+Object.assign(lamp.shadow.camera, { left: -spread, right: spread, top: spread, bottom: -spread, near: 1, far: 60 })
+
+const deckCount = (seat: 'A' | 'B') => store.game?.epics?.[seat]?.deck.length ?? 0
 </script>
 
 <template>
   <div
-    class="board-stage relative h-full min-h-[20rem] w-full lg:min-h-[28rem] overflow-hidden rounded-none border-4 border-black bg-[#9aa7b3]"
+    class="board-stage relative h-full min-h-[20rem] w-full lg:min-h-[28rem] overflow-hidden bg-[#0c080f]"
     :class="reachable.length || setup || store.placementCells.size ? 'cursor-pointer' : 'cursor-grab'"
   >
-    <TresCanvas clear-color="#9aa7b3" shadows>
+    <TresCanvas clear-color="#0c080f" shadows :tone-mapping="NoToneMapping">
       <TresPerspectiveCamera :position="camPos" :look-at="[BOARD_CENTER, 0, BOARD_CENTER]" :fov="40" />
       <BoardControls />
-      <TresAmbientLight :intensity="1.35" />
-      <TresHemisphereLight color="#f2efe6" ground-color="#7a8894" :intensity="0.9" />
-      <TresDirectionalLight :position="[18, 28, 12]" :intensity="1.45" cast-shadow />
+      <TresAmbientLight :intensity="1.6" />
+      <primitive :object="lamp" />
+      <primitive :object="lamp.target" />
 
-      <BoardGrid @cell="onCell" />
+      <BoardGrid @cell="onCell" @unit="onUnit" />
+      <EpicDeck :position="[MAP_SIZE + 0.9, -0.2, 6]" :count="deckCount('A')" />
+      <EpicDeck :position="[-1.9, -0.2, MAP_SIZE - 7]" :count="deckCount('B')" />
       <BuildingMesh
         v-for="b in buildings"
         :key="b.id"
@@ -188,7 +235,6 @@ const camPos: [number, number, number] = [
         :breakable="t.breakable"
         :max-breakable="t.maxBreakable"
         :targetable="store.terrainOptions.some((o) => o.unitId === t.id && !o.reason)"
-        @select="onCell(t.x, t.y)"
       />
       <ObjectiveToken
         v-for="o in objectives"
@@ -204,10 +250,10 @@ const camPos: [number, number, number] = [
         :unit="u"
         :selected="u.id === store.selectedUnitId"
         :target="store.targetStateFor(u.id)"
-        @select="store.selectUnit(u.id)"
       />
     </TresCanvas>
     <ShieldPrompt />
+    <ReactionPrompt />
     <ActionToasts />
     <p class="pointer-events-none absolute bottom-2 left-3 right-3 rounded bg-black/70 px-2 py-1 text-[11px] uppercase tracking-wide text-white/90">
       {{ hint }}

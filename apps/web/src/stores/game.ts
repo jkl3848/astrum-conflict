@@ -5,7 +5,10 @@ import {
   abilityTargets,
   consumeError,
   createTerrainSquares,
+  currentReaction,
+  dieControls as dieControlsSel,
   epicMoveCells,
+  reactionMoveCells,
   epicOptionsFor,
   getEpic,
   terrainTargets,
@@ -38,6 +41,7 @@ import {
   unitAbilities,
   viewMatchState,
   type Ability,
+  type DieControlMode,
   type ApplyResult,
   type Faction,
   type MatchAction,
@@ -127,8 +131,20 @@ export const useGameStore = defineStore('game', () => {
   )
   /** Epic movement this device may take now (Forward, Go Forth My Minions). */
   const epicMoves = computed(() => (myTurn.value ? (game.value?.epicMoves ?? null) : null))
+  /** An optional upgrade effect play is waiting on (Guardian, Quick Step, Charge...). */
+  const reaction = computed(() => (game.value ? currentReaction(game.value) : null))
+  const reactingUnit = computed(() => (game.value ? findUnit(game.value, reaction.value?.unitId) : null))
+  /** Whether this device answers the waiting reaction (its unit's player, or anyone in local hotseat). */
+  const canReact = computed(() =>
+    Boolean(reactingUnit.value && (game.value?.playMode === 'local' || mySeat.value === reactingUnit.value.seat)),
+  )
+  /** Upgrades the attacker can use on the pending roll (Damage Boost, Scope, Syun-Te). */
+  const dieControls = computed(() => (game.value && myTurn.value ? dieControlsSel(game.value) : []))
+  /** Fire Boost: pay for movement with Heat before Energy. */
+  const moveWithTokens = ref(false)
   const reachCells = computed(() => {
     if (!game.value || epicDraft.value) return []
+    if (reaction.value) return canReact.value ? reactionMoveCells(game.value) : []
     if (epicMoves.value) return epicMoveCells(game.value, selectedUnitId.value)
     return reachCellsFor(game.value, selectedUnitId.value)
   })
@@ -679,10 +695,25 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'chooseShield', unitId, spend })
   }
 
+  /** Answer the waiting reaction: `index` is the die for Quick Step, `square` where to move. */
+  function react(use: boolean, choice: { index?: number; square?: { x: number; y: number } } = {}) {
+    const r = reaction.value
+    if (r) dispatch({ type: 'react', unitId: r.unitId, kind: r.kind, use, index: choice.index ?? null, square: choice.square ?? null })
+  }
+
+  function changeDie(mode: DieControlMode, index: number) {
+    dispatch({ type: 'changeDie', mode, index })
+  }
+
   function moveSelectedTo(x: number, y: number) {
-    if (!selectedUnitId.value) return
+    if (!selectedUnitId.value && !reaction.value) return
     // Clicks on units also reach the grid; only legal destinations do anything.
     if (!reachableKeys.value.has(`${x},${y}`)) return
+    if (reaction.value) {
+      react(true, { square: { x, y } })
+      return
+    }
+    if (!selectedUnitId.value) return
     if (epicMoves.value) {
       const res = dispatch({ type: 'epicMove', unitId: selectedUnitId.value, x, y })
       if (res?.ok) selectedUnitId.value = afterEpicMoves(res.state)
@@ -690,7 +721,7 @@ export const useGameStore = defineStore('game', () => {
     }
     cancelTargeting()
     resolvePendingRoll()
-    dispatch({ type: 'moveUnit', unitId: selectedUnitId.value, x, y })
+    dispatch({ type: 'moveUnit', unitId: selectedUnitId.value, x, y, useTokens: moveWithTokens.value })
   }
 
   /** Attack/heal abilities enter targeting mode; others are used right away. */
@@ -937,6 +968,13 @@ export const useGameStore = defineStore('game', () => {
     buildingEntrance,
     canChooseShield,
     chooseShield,
+    reaction,
+    reactingUnit,
+    canReact,
+    react,
+    dieControls,
+    changeDie,
+    moveWithTokens,
     rollOpening,
     aimBuilding,
     rotateBuilding,

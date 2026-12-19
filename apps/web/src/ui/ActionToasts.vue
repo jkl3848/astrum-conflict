@@ -88,14 +88,14 @@ onBeforeUnmount(() => {
       <div
         v-for="t in toasts"
         :key="t.id"
-        class="max-w-sm rounded border-[3px] border-black px-3 py-1.5 text-center shadow-[3px_3px_0_var(--color-plum)]"
+        class="pop max-w-sm rounded-md border-[3px] border-black px-4 py-1.5 text-center"
         :class="{
-          'bg-[var(--color-paper)] text-black': t.tone === 'roll',
-          'bg-[var(--color-villain-red)] text-white': t.tone === 'down',
-          'bg-[var(--color-banner)] text-black': t.tone === 'turn',
+          '[--pop:var(--color-paper)] text-black': t.tone === 'roll',
+          '[--pop:var(--color-villain-red)] text-white': t.tone === 'down',
+          '[--pop:var(--color-banner)] text-black': t.tone === 'turn',
         }"
       >
-        <p class="comic-title text-base leading-tight [text-shadow:none]">{{ t.title }}</p>
+        <p class="comic-title text-xl text-white">{{ t.title }}</p>
         <p v-if="t.detail" class="text-xs font-semibold leading-snug">{{ t.detail }}</p>
       </div>
     </TransitionGroup>
@@ -104,6 +104,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.pop {
+  background: var(--dots), var(--pop);
+  box-shadow: var(--die-cut), 5px 6px 0 2px rgb(0 0 0 / 0.55);
+}
 .toast-enter-active,
 .toast-leave-active {
   transition: opacity 0.2s ease, transform 0.2s ease;

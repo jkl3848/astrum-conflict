@@ -12,6 +12,7 @@ import { useTeamBuilderStore } from '../stores/teamBuilder'
 import CharacterCard from './cards/CharacterCard.vue'
 import UpgradeCard from './cards/UpgradeCard.vue'
 import EpicCard from './cards/EpicCard.vue'
+import CharacterArt from './CharacterArt.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -75,32 +76,33 @@ function toggleUpgrade(id: string) {
       <div>
         <input
           v-model="store.name"
-          class="border-b-2 border-[var(--color-teal)] bg-transparent text-lg outline-none"
+          class="field text-lg"
+          aria-label="Squad name"
         />
       </div>
       <div class="ink-panel px-4 py-3 text-center">
         <div
           class="comic-title text-3xl"
-          :class="store.points > gameConstants.teamPointCap ? 'text-[var(--color-villain-red)]' : 'text-[var(--color-teal)]'"
+          :class="store.points > gameConstants.teamPointCap ? 'text-[var(--color-alert)]' : 'text-[var(--color-teal)]'"
         >
           {{ store.points }} / {{ gameConstants.teamPointCap }}
         </div>
-        <div class="text-xs uppercase tracking-wide text-white/60">points</div>
+        <div class="text-xs uppercase tracking-wide text-white/75">points</div>
       </div>
     </div>
 
-    <div class="mt-4 flex flex-wrap gap-2">
+    <div class="mt-4 flex flex-wrap items-center gap-4">
       <button
         type="button"
         class="comic-btn"
-        :class="store.faction === 'heroes' ? '' : 'secondary'"
+        :class="['hero', store.faction === 'heroes' ? '' : 'secondary']"
         :disabled="lockFaction"
         @click="store.setFaction('heroes')"
       >Heroes</button>
       <button
         type="button"
         class="comic-btn"
-        :class="store.faction === 'villains' ? '' : 'secondary'"
+        :class="['villain', store.faction === 'villains' ? '' : 'secondary']"
         :disabled="lockFaction"
         @click="store.setFaction('villains')"
       >Villains</button>
@@ -113,7 +115,7 @@ function toggleUpgrade(id: string) {
       </ul>
     </div>
 
-    <div class="mt-6 flex gap-2">
+    <div class="mt-6 flex flex-wrap gap-4">
       <button type="button" class="comic-btn !py-1 text-sm" :class="tab==='units'?'':'secondary'" @click="tab='units'">Units</button>
       <button type="button" class="comic-btn !py-1 text-sm" :class="tab==='upgrades'?'':'secondary'" @click="tab='upgrades'">Upgrades</button>
       <button type="button" class="comic-btn !py-1 text-sm" :class="tab==='epics'?'':'secondary'" @click="tab='epics'">
@@ -123,7 +125,7 @@ function toggleUpgrade(id: string) {
 
     <div class="mt-6 grid gap-6" :class="compact ? 'lg:grid-cols-[minmax(0,1fr)_16rem]' : 'lg:grid-cols-[1fr_320px]'">
       <div class="min-w-0">
-        <div v-if="tab==='units'" class="grid gap-4 sm:grid-cols-2">
+        <div v-if="tab==='units'" class="grid gap-5 sm:grid-cols-2">
           <button
             v-for="c in roster"
             :key="c.id"
@@ -131,13 +133,13 @@ function toggleUpgrade(id: string) {
             class="text-left"
             @click="store.addUnit(c.id)"
           >
-            <CharacterCard :character="c" compact />
+            <CharacterCard :character="c" :compact="compact" />
           </button>
         </div>
 
         <div v-else-if="tab==='upgrades'">
-          <p v-if="!currentChar" class="text-white/60">Add a unit, then select them on the right to equip upgrades.</p>
-          <div v-else class="grid gap-4 sm:grid-cols-2">
+          <p v-if="!currentChar" class="text-white/75">Add a unit, then select them on the right to equip upgrades.</p>
+          <div v-else class="grid gap-5 sm:grid-cols-2">
             <button
               v-for="u in equipableUpgrades"
               :key="u.id"
@@ -150,7 +152,7 @@ function toggleUpgrade(id: string) {
           </div>
         </div>
 
-        <div v-else class="grid gap-4 sm:grid-cols-2">
+        <div v-else class="grid gap-5 sm:grid-cols-2">
           <button
             v-for="e in availableEpics"
             :key="e.id"
@@ -164,26 +166,30 @@ function toggleUpgrade(id: string) {
       </div>
 
       <aside class="ink-panel h-fit p-4 lg:sticky lg:top-0">
-        <h2 class="comic-title text-xl">Your Squad</h2>
+        <h2 class="plate">Your squad</h2>
         <ul class="mt-3 space-y-2">
           <li
             v-for="(u, i) in store.units"
             :key="i"
-            class="flex items-start justify-between gap-2 rounded border-2 border-black/50 bg-black/30 p-2 cursor-pointer"
-            :class="selectedUnit===i ? 'ring-2 ring-[var(--color-teal)]' : ''"
+            class="flex cursor-pointer items-center gap-2 overflow-hidden rounded border-[3px] border-black bg-black/30 pr-2"
+            :class="selectedUnit===i ? 'ring-[3px] ring-[var(--color-teal)]' : ''"
             @click="selectedUnit = i; tab='upgrades'"
           >
-            <div>
+            <div
+              class="h-14 w-14 shrink-0 border-r-[3px] border-black"
+              :style="{ background: `var(--dots), var(--color-${store.faction === 'villains' ? 'villain-red' : 'hero-blue'})` }"
+            ><CharacterArt :id="u.characterId" face /></div>
+            <div class="min-w-0 flex-1">
               <div class="font-bold">{{ getCharacter(u.characterId)?.name }}</div>
-              <div class="text-xs text-white/60">
+              <div class="text-xs text-white/75">
                 {{ u.upgradeIds.map(id => getUpgrade(id)?.name).filter(Boolean).join(', ') || 'No upgrades' }}
               </div>
             </div>
-            <button type="button" class="text-xs text-[var(--color-villain-red)]" @click.stop="store.removeUnit(i)">✕</button>
+            <button type="button" class="text-xs text-[var(--color-alert)]" :aria-label="`Remove ${getCharacter(u.characterId)?.name}`" @click.stop="store.removeUnit(i)">✕</button>
           </li>
         </ul>
-        <div class="mt-4 text-xs text-white/60">
-          Epics: {{ store.epicIds.join(', ') || 'none' }}
+        <div class="mt-4 text-xs text-white/75">
+          Epics: {{ store.epicIds.map((id) => allEpics.find((e) => e.id === id)?.name ?? id).join(', ') || 'none' }}
         </div>
       </aside>
     </div>
