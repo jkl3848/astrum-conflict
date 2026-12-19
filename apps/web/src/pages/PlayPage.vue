@@ -14,6 +14,7 @@ import EpicHand from '../ui/EpicHand.vue'
 import GameLog from '../ui/GameLog.vue'
 import MatchResult from '../ui/MatchResult.vue'
 import MatchHeader from '../ui/MatchHeader.vue'
+import LeaveMatch from '../ui/LeaveMatch.vue'
 import RosterCard from '../ui/RosterCard.vue'
 
 const route = useRoute()
@@ -305,6 +306,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           <button type="button" class="comic-btn secondary !py-1 !px-3 text-sm" @click="drawer.open()">Rules (?)</button>
           <button v-if="isOnline" type="button" class="comic-btn secondary !py-1 !px-3 text-sm" @click="share">Share</button>
         </div>
+        <LeaveMatch />
         <p v-if="store.actionError" class="w-full bg-[var(--color-villain-red)] px-3 py-1 text-sm font-bold text-white" role="alert">
           {{ store.actionError }}
         </p>

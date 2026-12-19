@@ -195,6 +195,18 @@ describe('online match through the emulators', () => {
     expect(ok.version).toBe(version + 1)
   })
 
+  it('a player can concede only for themselves, and cannot claim a win early', async () => {
+    const pub = await publicState(host)
+    const idleSeat = pub.activeSeat === 'A' ? 'B' : 'A'
+    const [active, idle] = pub.activeSeat === 'A' ? [host, guest] : [guest, host]
+    expect(pub.lastActionAt).toBeGreaterThan(Date.now() - 60_000)
+    await expectError(dispatch(idle, { type: 'claimWin', seat: idleSeat }), 'failed-precondition', /still has time/)
+    await expectError(dispatch(idle, { type: 'concede', seat: pub.activeSeat }), 'failed-precondition', /own seat/)
+    await dispatch(idle, { type: 'concede', seat: idleSeat })
+    expect(await publicState(active)).toMatchObject({ status: 'finished', winner: pub.activeSeat, endReason: 'concede' })
+    await expectError(dispatch(active, { type: 'concede', seat: pub.activeSeat }), 'failed-precondition', /over/)
+  })
+
   it('removed callables are gone', async () => {
     await expect(call(host, 'rollDice', { gameId })).rejects.toBeTruthy()
   })

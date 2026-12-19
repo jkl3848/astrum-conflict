@@ -1,7 +1,7 @@
 import { gameConstants, getCharacter } from '../content/bundle.js'
 import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/distance.js'
 import type { Ability, AttackKind, DieControlMode, UnitState } from '../types.js'
-import { buildingAt, buildingWallKeys, cellKey, MAP_SIZE, type SeatId, type TerrainPiece } from './board.js'
+import { buildingAt, buildingWallKeys, cellKey, MAP_SIZE, otherSeat, type SeatId, type TerrainPiece } from './board.js'
 import {
   abilityNeedsTarget,
   canTargetTerrain,
@@ -16,7 +16,7 @@ import {
   upgradeRules,
   type UpgradeRule,
 } from './rules.js'
-import type { DiceRollView, MatchState, Reaction } from './state.js'
+import { ABANDON_MS, type DiceRollView, type MatchState, type Reaction } from './state.js'
 
 export interface ReachCell {
   key: string
@@ -487,4 +487,25 @@ export function chooseCandidates(state: MatchState, roll: DiceRollView | null | 
 /** A rolled attack/heal waiting for rerolls or resolution. */
 export function pendingRoll(state: MatchState) {
   return state.lastRoll?.pending ? state.lastRoll : null
+}
+
+/** The player the match is waiting for, or null if it is nobody's (or both players') move. */
+export function waitingSeat(state: MatchState): SeatId | null {
+  if (state.status === 'setup') {
+    if (state.setupStep !== 'deploy') return state.setupSeat ?? null
+    const missing = (['A', 'B'] as const).filter((seat) => !state.deployReady?.includes(seat))
+    return missing.length === 1 ? missing[0] : null
+  }
+  if (state.status !== 'playing') return null
+  const decider = currentReaction(state)?.unitId ?? state.lastRoll?.awaitingShield?.[0]
+  return findUnit(state, decider)?.seat ?? state.activeSeat
+}
+
+/**
+ * When `seat` may claim the win because the other player has gone quiet (ms since epoch), or
+ * null while the match is not waiting for the other player.
+ */
+export function claimWinAt(state: MatchState, seat: SeatId): number | null {
+  if (state.playMode !== 'online' || state.lastActionAt === undefined) return null
+  return waitingSeat(state) === otherSeat(seat) ? state.lastActionAt + ABANDON_MS : null
 }

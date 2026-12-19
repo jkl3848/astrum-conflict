@@ -15,11 +15,19 @@ const headline = computed(() => {
   if (!w) return 'Game over'
   return w === 'draw' ? 'Draw!' : `${name(w)} wins!`
 })
-const reason = computed(() =>
-  g.value?.endReason === 'wipeout'
-    ? 'Every unit on a team is Downed.'
-    : `${gameConstants.maxRounds} rounds played — highest score wins.`,
-)
+const loser = computed(() => name(g.value?.winner === 'A' ? 'B' : 'A'))
+const reason = computed(() => {
+  switch (g.value?.endReason) {
+    case 'wipeout':
+      return 'Every unit on a team is Downed.'
+    case 'concede':
+      return `${loser.value} conceded.`
+    case 'abandoned':
+      return `${loser.value} left the match.`
+    default:
+      return `${gameConstants.maxRounds} rounds played — highest score wins.`
+  }
+})
 function breakdown(seat: 'A' | 'B') {
   const tokens = g.value?.objectiveTokens?.[seat] ?? 0
   const total = g.value?.scores[seat] ?? 0

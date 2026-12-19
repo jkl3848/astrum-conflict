@@ -121,6 +121,8 @@ const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('epicMove'), unitId: id, x: coord, y: coord }),
   z.object({ type: z.literal('finishEpicMoves') }),
   z.object({ type: z.literal('drawEpic'), seat }),
+  z.object({ type: z.literal('concede'), seat }),
+  z.object({ type: z.literal('claimWin'), seat }),
   z.object({
     type: z.literal('adjustStat'),
     unitId: id,
@@ -182,6 +184,8 @@ export const ONLINE_CLIENT_ACTIONS: readonly MatchActionType[] = [
   'epicMove',
   'finishEpicMoves',
   'drawEpic',
+  'concede',
+  'claimWin',
   'adjustStat',
   'toggleStatus',
   'adjustStatus',
