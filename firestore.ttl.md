@@ -1,21 +1,13 @@
 # Firestore TTL
 
-Create a TTL policy on `games.expiresAt` (Timestamp) so lobbies and finished games are deleted after ~30 days:
+Lobbies, finished games and join codes are deleted about 30 days after they are created. `createGame` sets `expiresAt` on `games/{id}` and `codes/{code}`, and the TTL policies in `firestore.indexes.json` tell Firestore to delete the docs once it has passed.
+
+The policies are deployed with everything else (`npm run deploy`, or a push to `main`). Firestore can take a day or more to remove an expired doc; the functions already treat it as gone.
+
+TTL does not delete subcollections, so the hidden-hand docs in `games/{id}/private` and chat in `games/{id}/log` outlive the game. Nobody can reach them without the game, but they still take up storage.
+
+To check the policies:
 
 ```
-gcloud firestore fields ttls update expiresAt \
-  --collection-group=games \
-  --enable-ttl \
-  --project=astrum-conflict
-```
-
-Set `expiresAt` when creating a game (already done in `createGame`).
-
-Join-code reservations in `codes/{code}` carry the same `expiresAt`; give them a TTL too so codes are freed:
-
-```
-gcloud firestore fields ttls update expiresAt \
-  --collection-group=codes \
-  --enable-ttl \
-  --project=astrum-conflict
+gcloud firestore fields ttls list --project=astrum-conflict
 ```
