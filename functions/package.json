@@ -20,7 +20,6 @@
     "firebase-functions": "^6.3.0"
   },
   "devDependencies": {
-    "@astrum/game": "*",
     "@firebase/rules-unit-testing": "^5.0.2",
     "esbuild": "^0.28.2",
     "firebase": "^12.19.0",
