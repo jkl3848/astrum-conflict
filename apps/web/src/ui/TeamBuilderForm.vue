@@ -61,7 +61,7 @@ function toggleUpgrade(id: string) {
     ids.splice(idx, 1)
   } else {
     const slotCount = ids.filter((x) => getUpgrade(x)?.slot === u.slot).length
-    const max = u.slot === 'gear' ? currentChar.value.slots.gear : currentChar.value.slots.trait
+    const max = currentChar.value.slots[u.slot] ?? 0
     if (slotCount >= max) return
     ids.push(id)
   }

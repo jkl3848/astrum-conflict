@@ -35,22 +35,49 @@ export const teamListSchema = z.object({
 const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setPlayMode'), playMode: z.enum(['local', 'online']) }),
   z.object({ type: z.literal('joinSeat'), seat, uid: id.max(128), name: z.string().max(24) }),
+  z.object({ type: z.literal('rollOpening'), seat }),
   z.object({ type: z.literal('setReady'), seat, ready: z.boolean() }),
   z.object({ type: z.literal('setFaction'), seat, faction }),
   z.object({ type: z.literal('assignTeam'), seat, list: teamListSchema }),
   z.object({ type: z.literal('clearTeam'), seat }),
   z.object({ type: z.literal('startMatch') }),
   z.object({ type: z.literal('quickStart') }),
-  z.object({ type: z.literal('moveBuilding'), buildingId: id, x: coord, y: coord }),
-  z.object({ type: z.literal('rotateBuildingEntrance'), buildingId: id }),
-  z.object({ type: z.literal('confirmSetup') }),
+  z.object({ type: z.literal('placeBuilding'), x: coord, y: coord, entrance: z.enum(['N', 'S', 'E', 'W']) }),
+  z.object({ type: z.literal('setScenario'), scenarioId: id }),
+  z.object({ type: z.literal('placeTerrain'), x: coord, y: coord }),
+  z.object({ type: z.literal('finishTerrain') }),
+  z.object({ type: z.literal('deployUnit'), unitId: id, x: coord, y: coord }),
+  z.object({ type: z.literal('finishDeploy'), seat }),
+  z.object({
+    type: z.literal('placeObjective'),
+    x: optional(coord),
+    y: optional(coord),
+    unitId: optional(id),
+  }),
+  z.object({ type: z.literal('objectiveAction'), unitId: id, objectiveId: id }),
+  z.object({ type: z.literal('dropObjective'), objectiveId: id, x: coord, y: coord }),
   z.object({ type: z.literal('moveUnit'), unitId: id, x: coord, y: coord }),
-  z.object({ type: z.literal('useAbility'), unitId: id, abilityId: id, targetUnitId: id.nullish() }),
+  z.object({
+    type: z.literal('useAbility'),
+    unitId: id,
+    abilityId: id,
+    targetUnitId: id.nullish(),
+    targetTerrainId: id.nullish(),
+    targetSquare: z.object({ x: coord, y: coord }).nullish(),
+    consumeUnitId: id.nullish(),
+    x: z.number().int().min(0).max(MAX_DICE).nullish(),
+    finalShot: z.boolean().nullish(),
+  }),
   z.object({
     type: z.literal('rerollDice'),
     indices: z.array(z.number().int().min(0).max(MAX_DICE - 1)).min(1).max(MAX_DICE),
   }),
-  z.object({ type: z.literal('resolveRoll') }),
+  z.object({
+    type: z.literal('resolveRoll'),
+    chosenUnitId: optional(id),
+    removeStatus: optional(z.enum(STATUS_IDS)),
+  }),
+  z.object({ type: z.literal('chooseShield'), unitId: id, spend: z.boolean() }),
   z.object({ type: z.literal('defend'), unitId: id }),
   z.object({
     type: z.literal('rollAttack'),
@@ -59,7 +86,27 @@ const actionSchema = z.discriminatedUnion('type', [
     modifier: optional(z.number().int().min(-10).max(10)),
   }),
   z.object({ type: z.literal('endActivation'), unitId: id.nullish() }),
-  z.object({ type: z.literal('playEpic'), cardId: id, targetUnitId: id.nullish() }),
+  z.object({
+    type: z.literal('playEpic'),
+    cardId: id,
+    targetUnitId: id.nullish(),
+    choices: z
+      .object({
+        unitId: id.nullish(),
+        square: z.object({ x: coord, y: coord }).nullish(),
+        removeTokens: z
+          .array(z.object({ unitId: id, status: z.enum(STATUS_IDS) }))
+          .max(MAX_LIST_UNITS)
+          .nullish(),
+        heals: z
+          .array(z.object({ unitId: id, hp: z.number().int().min(0).max(50) }))
+          .max(MAX_LIST_UNITS)
+          .nullish(),
+      })
+      .nullish(),
+  }),
+  z.object({ type: z.literal('epicMove'), unitId: id, x: coord, y: coord }),
+  z.object({ type: z.literal('finishEpicMoves') }),
   z.object({ type: z.literal('drawEpic'), seat }),
   z.object({
     type: z.literal('adjustStat'),
@@ -68,6 +115,12 @@ const actionSchema = z.discriminatedUnion('type', [
     delta: z.number().int().min(-50).max(50),
   }),
   z.object({ type: z.literal('toggleStatus'), unitId: id, status: z.enum(STATUS_IDS) }),
+  z.object({
+    type: z.literal('adjustStatus'),
+    unitId: id,
+    status: z.enum(STATUS_IDS),
+    delta: z.number().int().min(-20).max(20),
+  }),
 ])
 
 export type ParseActionResult = { ok: true; action: MatchAction } | { ok: false; error: string }
@@ -87,25 +140,36 @@ export function parseMatchAction(input: unknown): ParseActionResult {
  * opponent's team) are server-only or local-only.
  */
 export const ONLINE_CLIENT_ACTIONS: readonly MatchActionType[] = [
+  'rollOpening',
   'setReady',
   'setFaction',
   'assignTeam',
   'clearTeam',
   'startMatch',
-  'moveBuilding',
-  'rotateBuildingEntrance',
-  'confirmSetup',
+  'placeBuilding',
+  'setScenario',
+  'placeTerrain',
+  'finishTerrain',
+  'placeObjective',
+  'deployUnit',
+  'finishDeploy',
   'moveUnit',
   'useAbility',
   'rerollDice',
   'resolveRoll',
+  'chooseShield',
   'defend',
+  'objectiveAction',
+  'dropObjective',
   'rollAttack',
   'endActivation',
   'playEpic',
+  'epicMove',
+  'finishEpicMoves',
   'drawEpic',
   'adjustStat',
   'toggleStatus',
+  'adjustStatus',
 ]
 
 let listCtx: Parameters<typeof validateTeam>[1] | null = null

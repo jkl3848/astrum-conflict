@@ -1,9 +1,19 @@
 import { gameConstants, getCharacter } from '../content/bundle.js'
 import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/distance.js'
 import type { Ability, UnitState } from '../types.js'
-import { buildingWallKeys, cellKey, MAP_SIZE, type SeatId } from './board.js'
-import { abilityNeedsTarget, formatRange, rangeBetween, unitAbilities, unitTraits } from './rules.js'
-import type { MatchState } from './state.js'
+import { buildingAt, buildingWallKeys, cellKey, MAP_SIZE, type SeatId, type TerrainPiece } from './board.js'
+import {
+  abilityNeedsTarget,
+  canTargetTerrain,
+  consumesTarget,
+  corruptedDefenseAura,
+  formatRange,
+  freeMovementFor,
+  rangeBetween,
+  unitAbilities,
+  unitTraits,
+} from './rules.js'
+import type { DiceRollView, MatchState } from './state.js'
 
 export interface ReachCell {
   key: string
@@ -48,11 +58,11 @@ export function moveAnchor(state: MatchState, unit: UnitState): MoveAnchor {
       x: act.origin.x,
       y: act.origin.y,
       free: act.freeBudget,
-      energy: Math.max(0, act.energyBudget - act.abilityEnergySpent),
+      energy: act.energyBudget,
     }
   }
   // Slow: cannot take free movement.
-  const free = unit.statuses.slow ? 0 : unit.freeMoveRemaining
+  const free = unit.statuses.slow ? 0 : unit.activated ? 0 : freeMovementFor(unit)
   return { x: unit.pos.x, y: unit.pos.y, free, energy: unit.energy }
 }
 
@@ -81,6 +91,11 @@ export function boardWalls(state: Pick<MatchState, 'buildings'>): Set<string> {
 export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
   const blockers = emptyBlockers()
   blockers.walls = boardWalls(state)
+  for (const t of state.terrain ?? []) {
+    const k = cellKey(t.x, t.y)
+    blockers.terrain.add(k)
+    blockers.elevation.set(k, t.height)
+  }
   for (const other of state.units) {
     if (other.downed || other.id === unit.id) continue
     const k = cellKey(other.pos.x, other.pos.y)
@@ -93,7 +108,7 @@ export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
 /** Map of "x,y" -> movement cost from the unit's move anchor. Empty if the unit cannot act. */
 export function reachableFor(state: MatchState, unitId: string | null | undefined): Map<string, number> {
   const u = findUnit(state, unitId)
-  if (!u || !canActWith(state, u)) return new Map<string, number>()
+  if (!u || !canActWith(state, u) || state.epicMoves || state.activation?.ending) return new Map<string, number>()
   const hasFlight = unitTraits(u).flight
   const origin = moveAnchor(state, u)
   return reachableSquares({
@@ -132,7 +147,7 @@ export function canSeeEpicHand(state: MatchState, seat: SeatId, viewer: SeatId |
 /** Epic Cards are played at the start of a turn, before any unit activates. */
 export function canPlayEpicNow(state: MatchState, viewer: SeatId | null): boolean {
   if (state.status !== 'playing') return false
-  if (state.activation) return false
+  if (state.activation || state.epicMoves) return false
   if (state.playMode === 'local') return true
   return viewer === state.activeSeat
 }
@@ -140,6 +155,31 @@ export function canPlayEpicNow(state: MatchState, viewer: SeatId | null): boolea
 export function canEditSeat(state: MatchState, seat: SeatId, viewer: SeatId | null): boolean {
   if (state.playMode === 'local') return true
   return seat === viewer
+}
+
+/** The opening roll is settled (or this match skips it), so the seats are final. */
+export function seatsDecided(state: Pick<MatchState, 'opening'>): boolean {
+  const o = state.opening
+  return !o || (o.rolls.A !== null && o.rolls.B !== null)
+}
+
+/** Names that only restate a seat. They follow the seat, not the person, after the roll. */
+export function isDefaultName(name: string): boolean {
+  return /^(|host|guest|player [ab])$/i.test(name.trim())
+}
+
+/** What to call the person in `seat` around the opening roll, when seat letters may change. */
+export function rollerName(state: MatchState, seat: SeatId): string {
+  const { name } = state.players[seat]
+  if (!isDefaultName(name)) return name
+  const host = seat === (state.hostSeat ?? 'A')
+  if (state.playMode === 'online') return host ? 'Host' : 'Guest'
+  return host ? 'First player' : 'Second player'
+}
+
+/** Units whose player still has to say whether they spend a Shield against the current attack. */
+export function shieldChoices(state: MatchState): UnitState[] {
+  return (state.lastRoll?.awaitingShield ?? []).map((id) => findUnit(state, id)).filter((u): u is UnitState => Boolean(u))
 }
 
 /** Both seats have a non-empty list. */
@@ -168,8 +208,30 @@ export function targetingError(
 ): string | null {
   if (!target) return 'Choose a target.'
   const name = getCharacter(target.characterId)?.name ?? target.characterId
+  if (consumesTarget(ability)) return consumeError(attacker, ability, target)
+  if (ability.raise) {
+    if (target.removed) return `${name} is not on the board.`
+    if (!target.downed) return `${ability.name} needs a Downed ally.`
+    if (target.seat !== attacker.seat) return `${ability.name} can only raise an ally.`
+    if (state.units.some((o) => !o.downed && o.pos.x === target.pos.x && o.pos.y === target.pos.y)) {
+      return `Another unit is standing on ${name}'s square.`
+    }
+    const r = rangeBetween(attacker.pos, target.pos)
+    if (r < ability.range.min || r > ability.range.max) {
+      return `${name} is out of range (range ${r}; ${ability.name} reaches ${formatRange(ability)}).`
+    }
+    return null
+  }
   if (target.downed) return `${name} is Downed.`
-  if (target.id === attacker.id) return 'A unit cannot target itself.'
+  if (ability.drain) {
+    if (target.seat === attacker.seat) return `${ability.name} needs an enemy.`
+    if (!target.statuses.bleed) return `${name} has no Bleed.`
+    if (!state.activation || state.activation.unitId !== attacker.id || !state.activation.damaged?.includes(target.id)) {
+      return `${ability.name} needs a target this unit damaged this activation.`
+    }
+    return null
+  }
+  if (target.id === attacker.id) return ability.targetsSelf && ability.kind === 'heal' ? null : 'A unit cannot target itself.'
   const isHeal = ability.kind === 'heal'
   if (!isHeal && target.statuses.stealth) return `${name} has Stealth and cannot be targeted by attacks.`
   if (ability.kind === 'melee' && (attacker.pos.elev ?? 0) !== (target.pos.elev ?? 0)) {
@@ -198,8 +260,146 @@ export function abilityTargets(state: MatchState, unitId: string | null | undefi
   const ability = unitAbilities(u).find((a) => a.id === abilityId)
   if (!ability || !abilityNeedsTarget(ability)) return []
   return state.units
-    .filter((t) => t.id !== u.id && !t.downed)
+    .filter(
+      (t) =>
+        (t.id !== u.id || ability.targetsSelf) &&
+        !t.removed &&
+        ((consumesTarget(ability) && ability.consume?.kind === 'downed') || ability.raise ? t.downed : !t.downed),
+    )
     .map((t) => ({ unitId: t.id, reason: targetingError(state, u, ability, t) }))
+}
+
+/** Why `target` cannot be removed by a consume ability (Failed Subject, Consume, Corruption). */
+export function consumeError(u: UnitState, ability: Ability, target: UnitState): string | null {
+  const consume = ability.consume!
+  const name = getCharacter(target.characterId)?.name ?? target.characterId
+  if (target.removed) return `${name} is not on the board.`
+  if (consume.kind === 'corrupted') {
+    if (!unitTraits(target).corrupted || target.seat !== u.seat || target.downed) {
+      return `${ability.name} needs one of your Corrupted units.`
+    }
+  } else if (!target.downed) return `${ability.name} needs a Downed unit.`
+  if (consume.range !== undefined && rangeBetween(u.pos, target.pos) > consume.range) {
+    return `${name} is out of range (${ability.name} reaches range ${consume.range}).`
+  }
+  return null
+}
+
+/**
+ * Defense against an attack right now: printed Defense plus Siphon's "+1 Defense for every
+ * Corrupted unit in Range 3" passive.
+ */
+export function effectiveDefense(state: MatchState, u: UnitState): number {
+  const aura = corruptedDefenseAura(u)
+  if (!aura) return u.defense
+  const near = state.units.filter(
+    (o) => o.seat === u.seat && !o.downed && unitTraits(o).corrupted && rangeBetween(u.pos, o.pos) <= aura.range,
+  ).length
+  return u.defense + near * aura.per
+}
+
+/** Corrupted units of `seat` on the board, and how many the Corrupted card allows (its copies). */
+export function corruptedCount(state: MatchState, seat: SeatId): { onBoard: number; max: number } {
+  return {
+    onBoard: state.units.filter((o) => o.seat === seat && !o.downed && unitTraits(o).corrupted).length,
+    max: getCharacter('corrupted')?.copies ?? 3,
+  }
+}
+
+/** Why `attacker` cannot attack terrain piece `piece` with `ability`, or null. */
+export function terrainTargetingError(
+  state: MatchState,
+  attacker: UnitState,
+  ability: Ability,
+  piece: TerrainPiece | null | undefined,
+): string | null {
+  if (!piece) return 'Choose a target.'
+  if (ability.removeTerrain) {
+    const r = rangeBetween(attacker.pos, { x: piece.x, y: piece.y })
+    return r > ability.removeTerrain.range
+      ? `That terrain is out of range (range ${r}; ${ability.name} reaches range ${ability.removeTerrain.range}).`
+      : null
+  }
+  if (!canTargetTerrain(ability)) return `${ability.name} cannot target terrain.`
+  if (piece.breakable === undefined) return 'Only Breakable terrain can be attacked.'
+  const range = rangeBetween(attacker.pos, { x: piece.x, y: piece.y })
+  if (range < ability.range.min || range > ability.range.max) {
+    return `The ${terrainName(piece)} is out of range (range ${range}; ${ability.name} reaches ${formatRange(ability)}).`
+  }
+  if (!hasLineOfSight(attacker.pos, { x: piece.x, y: piece.y, elev: 0 }, blockersFor(state, attacker))) {
+    return `No line of sight to the ${terrainName(piece)}.`
+  }
+  return null
+}
+
+export function terrainName(piece: Pick<TerrainPiece, 'kind'>): string {
+  return piece.kind === 'ice-wall' ? 'Ice Wall' : 'terrain'
+}
+
+/** Breakable terrain pieces `unitId` could attack with `abilityId`, with the reason if not. */
+export function terrainTargets(state: MatchState, unitId: string | null | undefined, abilityId: string): TargetOption[] {
+  const u = findUnit(state, unitId)
+  if (!u) return []
+  const ability = unitAbilities(u).find((a) => a.id === abilityId)
+  if (!ability || !(canTargetTerrain(ability) || ability.removeTerrain)) return []
+  return (state.terrain ?? [])
+    .filter((t) => ability.removeTerrain || t.breakable !== undefined)
+    .map((t) => ({ unitId: t.id, reason: terrainTargetingError(state, u, ability, t) }))
+}
+
+/** Why an ability that creates terrain cannot put it on (x, y), or null. */
+export function createTerrainError(state: MatchState, u: UnitState, ability: Ability, x: number, y: number): string | null {
+  if (!ability.createTerrain) return `${ability.name} does not create terrain.`
+  if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) return 'That square is off the board.'
+  const range = rangeBetween(u.pos, { x, y })
+  if (range < ability.range.min || range > ability.range.max) {
+    return `That square is out of range (range ${range}; ${ability.name} reaches ${formatRange(ability)}).`
+  }
+  if (buildingAt(state.buildings, x, y)) return 'Terrain cannot be placed inside a Building.'
+  // Creating a new Ice Wall destroys the old ones, so their squares are free.
+  if ((state.terrain ?? []).some((t) => t.x === x && t.y === y && t.kind !== ability.createTerrain!.kind)) {
+    return 'There is already terrain there.'
+  }
+  if (state.units.some((o) => !o.removed && o.pos.x === x && o.pos.y === y)) return 'A unit is on that square.'
+  return null
+}
+
+/** Squares an ability that creates terrain could use now (for highlighting). */
+export function createTerrainSquares(state: MatchState, unitId: string | null | undefined, abilityId: string): string[] {
+  const u = findUnit(state, unitId)
+  const ability = u ? unitAbilities(u).find((a) => a.id === abilityId) : null
+  if (!u || !ability?.createTerrain) return []
+  const out: string[] = []
+  for (let x = 0; x < MAP_SIZE; x++) {
+    for (let y = 0; y < MAP_SIZE; y++) {
+      if (!createTerrainError(state, u, ability, x, y)) out.push(cellKey(x, y))
+    }
+  }
+  return out
+}
+
+/** Units an area ability would hit from where `unit` stands (rules 11-combat "Multi-target"). */
+export function areaTargets(state: MatchState, unit: UnitState, ability: Ability): UnitState[] {
+  if (!ability.area) return []
+  return state.units.filter(
+    (t) =>
+      t.id !== unit.id &&
+      !t.downed &&
+      (ability.area === 'all' || t.seat !== unit.seat) &&
+      !targetingError(state, unit, ability, t),
+  )
+}
+
+/** Hit targets still standing after damage: who a roll's `choose` effect (Timber!) can go to. */
+export function chooseCandidates(state: MatchState, roll: DiceRollView | null | undefined): string[] {
+  if (!roll?.choose) return []
+  const status = roll.choose.status
+  return (roll.targets ?? [])
+    .filter((t) => {
+      const u = findUnit(state, t.unitId)
+      return t.hits > 0 && u && !u.downed && u.hp - t.damage > 0 && !unitTraits(u).immune.includes(status)
+    })
+    .map((t) => t.unitId)
 }
 
 /** A rolled attack/heal waiting for rerolls or resolution. */

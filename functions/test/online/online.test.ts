@@ -7,7 +7,7 @@ import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app'
 import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth'
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, type Firestore } from 'firebase/firestore'
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions'
-import { allEpics, sampleLists, type MatchAction, type PublicMatchState, type TeamList } from '@astrum/game'
+import { DEFAULT_BUILDINGS, allEpics, sampleLists, type MatchAction, type PublicMatchState, type TeamList } from '@astrum/game'
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-astrum-online'
 
@@ -103,16 +103,46 @@ describe('online match through the emulators', () => {
 
   it('assigns teams, starts and confirms setup through dispatch', async () => {
     const lists = sampleLists()
+    // Opening roll: the higher roll is Player A, so the two clients may trade seats. The rest of
+    // this file names Player A's client `host`, so swap the names if the guest won.
+    const hostUid = host.uid
+    for (let tries = 0; ; tries++) {
+      await dispatch(host, { type: 'rollOpening', seat: 'A' })
+      await dispatch(guest, { type: 'rollOpening', seat: 'B' })
+      const { opening } = await publicState(host)
+      if (opening?.rolls.A) break
+      expect(tries).toBeLessThan(50)
+    }
+    if ((await publicState(host)).players.A.uid !== host.uid) [host, guest] = [guest, host]
+    const starter = host.uid === hostUid ? host : guest
+    const other = starter === host ? guest : host
     await expectError(dispatch(guest, { type: 'assignTeam', seat: 'A', list: lists.A }), 'failed-precondition', /own seat/)
     // undefined optional fields arrive as null over the callable wire format.
     await dispatch(host, { type: 'assignTeam', seat: 'A', list: { ...withEpics(lists.A), contentVersion: undefined } })
     await dispatch(guest, { type: 'assignTeam', seat: 'B', list: withEpics(lists.B) })
-    await expectError(dispatch(guest, { type: 'startMatch' }), 'failed-precondition', /host/)
-    await dispatch(host, { type: 'startMatch' })
+    await expectError(dispatch(other, { type: 'startMatch' }), 'failed-precondition', /host/)
+    await dispatch(starter, { type: 'startMatch' })
     expect((await publicState(host)).status).toBe('setup')
-    await expectError(dispatch(guest, { type: 'confirmSetup' }), 'failed-precondition', /host/)
-    const res = await dispatch(host, { type: 'confirmSetup' })
-    expect(res.seat).toBe('A')
+    for (const [i, { x, y, entrance }] of DEFAULT_BUILDINGS.entries()) {
+      const [placer, waiting] = i % 2 ? [guest, host] : [host, guest]
+      const action = { type: 'placeBuilding', x, y, entrance } as const
+      await expectError(dispatch(waiting, action), 'failed-precondition', /turn to place a building/)
+      await dispatch(placer, action)
+    }
+    expect((await publicState(guest)).setupStep).toBe('terrain')
+    await expectError(dispatch(guest, { type: 'finishTerrain' }), 'failed-precondition', /turn to place terrain/)
+    await dispatch(host, { type: 'finishTerrain' })
+    await dispatch(guest, { type: 'finishTerrain' })
+    expect((await publicState(guest)).setupStep).toBe('objectives')
+    // Control Point: B, A, B place objective tokens in buildings.
+    await expectError(dispatch(host, { type: 'placeObjective', x: 8, y: 8 }), 'failed-precondition', /places the next/)
+    await dispatch(guest, { type: 'placeObjective', x: 8, y: 8 })
+    await dispatch(host, { type: 'placeObjective', x: 13, y: 8 })
+    await dispatch(guest, { type: 'placeObjective', x: 8, y: 13 })
+    expect((await publicState(guest)).setupStep).toBe('deploy')
+    await expectError(dispatch(guest, { type: 'finishDeploy', seat: 'A' }), 'failed-precondition', /own seat/)
+    await dispatch(host, { type: 'finishDeploy', seat: 'A' })
+    await dispatch(guest, { type: 'finishDeploy', seat: 'B' })
     const pub = await publicState(guest)
     expect(pub.status).toBe('playing')
     expect(pub.epics.A).toMatchObject({ deckCount: 5, handCount: 0 })

@@ -47,6 +47,7 @@ watch(
   (roll, prev) => {
     // Online, every snapshot is a fresh object: compare contents, not identity.
     if (!roll || roll === prev || (prev && JSON.stringify(roll) === JSON.stringify(prev))) return
+    if (roll.awaitingShield) return
     push('roll', `${roll.abilityName} ${roll.formula}`, describeRoll(roll))
   },
 )

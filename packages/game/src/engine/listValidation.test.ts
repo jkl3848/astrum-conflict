@@ -127,3 +127,15 @@ describe('listValidation', () => {
     expect(issues.some((i) => i.message.includes('requires'))).toBe(true)
   })
 })
+
+describe('free upgrades from a passive', () => {
+  it("Dr Ivanto's first Adrenaline or Poison costs no points", async () => {
+    const { getCharacter, getUpgrade } = await import('../content/bundle.js')
+    const { deriveUnitStats } = await import('./stats.js')
+    const ivanto = getCharacter('dr-ivanto')!
+    const both = deriveUnitStats(ivanto, [getUpgrade('adrenaline')!, getUpgrade('poison')!])
+    expect(both.points).toBe(ivanto.points + getUpgrade('poison')!.points)
+    const eagle = getCharacter('eagle')!
+    expect(deriveUnitStats(eagle, [getUpgrade('adrenaline')!]).points).toBe(eagle.points + getUpgrade('adrenaline')!.points)
+  })
+})

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { getEpic } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 import EpicCard from './cards/EpicCard.vue'
+import EpicPlay from './EpicPlay.vue'
 
 const props = defineProps<{
   seat: 'A' | 'B'
@@ -29,15 +30,16 @@ const canPlay = computed(() => mine.value && store.canPlayEpicNow() && store.gam
       <p v-if="!cards.length" class="text-xs text-white/55">No Epic Cards in hand. Draw when an ally is downed.</p>
       <article v-for="card in cards" :key="card.id" class="space-y-1">
         <EpicCard :epic="card" />
+        <EpicPlay v-if="canPlay && store.epicDraft?.cardId === card.id" />
         <button
-          v-if="canPlay"
+          v-else-if="canPlay"
           type="button"
           class="comic-btn !py-1 !px-3 text-xs"
           @click="store.playEpic(card.id)"
         >Play at start of turn</button>
       </article>
       <p v-if="canPlay && cards.length" class="text-[11px] text-white/55">
-        Play before you activate a unit. Character cards need that unit; generic cards use your selected ally.
+        Play before you activate a unit. The unit it is played on is ready again with full Energy.
       </p>
     </div>
   </section>

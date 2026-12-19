@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allEpics, sampleLists, type SeatId, type TeamList } from '@astrum/game'
+import { DEFAULT_BUILDINGS, allEpics, sampleLists, type SeatId, type TeamList } from '@astrum/game'
 import {
   GAME_META_KEYS,
   MAX_LOG_ENTRIES,
@@ -49,7 +49,8 @@ class FakeStore {
   }
 
   dispatch(uid: string, action: unknown, extra: Record<string, unknown> = {}) {
-    const out = runDispatch(this.loaded(), uid, { gameId: 'g1', action, ...extra }, deps())
+    const { rng, ...rest } = extra as { rng?: () => number }
+    const out = runDispatch(this.loaded(), uid, { gameId: 'g1', action, ...rest }, { ...deps(), ...(rng ? { rng } : {}) })
     this.apply(out.write)
     return out
   }
@@ -71,13 +72,31 @@ function lobbyWithGuest(): FakeStore {
   return store
 }
 
-function playingStore(): FakeStore {
+/** A lobby whose opening roll is done; the host is Player A unless the guest rolls higher. */
+function rolledLobby(host = 0.9, guest = 0.1): FakeStore {
   const store = lobbyWithGuest()
+  store.dispatch(HOST, { type: 'rollOpening', seat: 'A' }, { rng: () => host })
+  store.dispatch(GUEST, { type: 'rollOpening', seat: 'B' }, { rng: () => guest })
+  return store
+}
+
+function playingStore(): FakeStore {
+  const store = rolledLobby()
   const lists = sampleLists()
   store.dispatch(HOST, { type: 'assignTeam', seat: 'A', list: withEpics(lists.A) })
   store.dispatch(GUEST, { type: 'assignTeam', seat: 'B', list: withEpics(lists.B) })
   store.dispatch(HOST, { type: 'startMatch' })
-  store.dispatch(HOST, { type: 'confirmSetup' })
+  DEFAULT_BUILDINGS.forEach(({ x, y, entrance }, i) =>
+    store.dispatch(i % 2 ? GUEST : HOST, { type: 'placeBuilding', x, y, entrance }),
+  )
+  store.dispatch(HOST, { type: 'finishTerrain' })
+  store.dispatch(GUEST, { type: 'finishTerrain' })
+  // Control Point: B, A, B place objective tokens in buildings.
+  store.dispatch(GUEST, { type: 'placeObjective', x: 8, y: 8 })
+  store.dispatch(HOST, { type: 'placeObjective', x: 13, y: 8 })
+  store.dispatch(GUEST, { type: 'placeObjective', x: 8, y: 13 })
+  store.dispatch(HOST, { type: 'finishDeploy', seat: 'A' })
+  store.dispatch(GUEST, { type: 'finishDeploy', seat: 'B' })
   return store
 }
 
@@ -131,9 +150,24 @@ describe('runDispatch', () => {
   it('plays a lobby through setup into the match', () => {
     const store = playingStore()
     expect(store.game.status).toBe('playing')
-    expect(store.game.version).toBe(6)
+    expect(store.game.version).toBe(18) // 7 lobby writes + 4 buildings + 2 terrain passes + 3 objective placements + 2 deploy
     expect((store.game.epics as Record<string, unknown>).A).toMatchObject({ deckCount: 5, handCount: 0 })
     expect((store.privates[HOST] as { deck: string[] }).deck).toHaveLength(5)
+  })
+
+  it('a higher roll by the guest swaps the seats, and each private doc follows its owner', () => {
+    const store = rolledLobby(0.1, 0.9)
+    expect(store.game).toMatchObject({ hostSeat: 'B', players: { A: { uid: GUEST }, B: { uid: HOST } } })
+    expect(store.privates[GUEST]).toMatchObject({ seat: 'A' })
+    expect(store.privates[HOST]).toMatchObject({ seat: 'B' })
+    expect(joinMatch(store.loaded(), HOST, 'Ann')).toEqual({ seat: 'B', write: null })
+    const lists = sampleLists()
+    store.dispatch(GUEST, { type: 'assignTeam', seat: 'A', list: withEpics(lists.A) })
+    store.dispatch(HOST, { type: 'assignTeam', seat: 'B', list: withEpics(lists.B) })
+    expectCode(() => store.dispatch(GUEST, { type: 'startMatch' }), 'failed-precondition', /host/)
+    store.dispatch(HOST, { type: 'startMatch' })
+    expect(store.game.status).toBe('setup')
+    expect((store.privates[GUEST] as { listEpicIds: string[] }).listEpicIds).toEqual(withEpics(lists.A).epicIds)
   })
 
   it('never writes hidden cards to the public doc', () => {
@@ -185,7 +219,7 @@ describe('runDispatch', () => {
   })
 
   it('rejects illegal team lists before they reach the reducer', () => {
-    const store = lobbyWithGuest()
+    const store = rolledLobby()
     const bad = { ...sampleLists().A, units: [{ characterId: 'nobody', upgradeIds: [] }] }
     expectCode(() => store.dispatch(HOST, { type: 'assignTeam', seat: 'A', list: bad }), 'failed-precondition', /Unknown character/)
   })
@@ -218,7 +252,7 @@ describe('runDispatch', () => {
   })
 
   it('caps the stored log', () => {
-    const store = lobbyWithGuest()
+    const store = rolledLobby()
     let out
     for (let i = 0; i < MAX_LOG_ENTRIES + 5; i++) {
       out = store.dispatch(HOST, { type: 'setFaction', seat: 'A', faction: i % 2 ? 'heroes' : 'villains' })

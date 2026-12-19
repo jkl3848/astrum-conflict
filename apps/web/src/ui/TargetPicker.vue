@@ -7,13 +7,24 @@ import { useGameStore } from '../stores/game'
 // whether it can be targeted and, if not, why (range, Line of Sight, Stealth...).
 const store = useGameStore()
 const ability = computed(() => store.targetingAbility)
+// Reuse picks the Downed unit to remove first, then who to heal.
+const removing = computed(() => store.consumeOptions.length > 0)
 const options = computed(() =>
-  [...store.targetOptions].sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason))),
+  [...(removing.value ? store.consumeOptions : store.targetOptions)].sort((a, b) => Number(Boolean(a.reason)) - Number(Boolean(b.reason))),
 )
 
 function unitName(id: string) {
   const u = store.game?.units.find((x) => x.id === id)
-  return u ? `${getCharacter(u.characterId)?.name ?? u.characterId} (${u.seat})` : id
+  if (!u) return id
+  return `${getCharacter(u.characterId)?.name ?? u.characterId} (${u.seat})${u.downed ? ' · Downed' : ''}`
+}
+
+function terrainLabel(id: string) {
+  const t = store.game?.terrain?.find((x) => x.id === id)
+  if (!t) return id
+  return t.kind === 'ice-wall'
+    ? `Ice Wall at ${t.x},${t.y} · ${t.breakable}/${t.maxBreakable} Breakable · Def 4`
+    : `Terrain at ${t.x},${t.y}`
 }
 </script>
 
@@ -21,11 +32,15 @@ function unitName(id: string) {
   <div v-if="ability" class="rounded border-2 border-[var(--color-banner)] bg-black/50 p-2">
     <div class="flex items-center justify-between gap-2">
       <p class="text-xs font-bold uppercase text-[var(--color-banner)]">
-        {{ ability.name }} · range {{ formatRange(ability) }} · choose a target
+        {{ ability.name }} · range {{ formatRange(ability) }} ·
+        {{ removing ? 'choose a Downed unit to remove' : ability.removeTerrain ? 'choose terrain to remove' : 'choose a target' }}
       </p>
       <button type="button" class="text-xs underline text-white/70" @click="store.cancelTargeting()">Cancel</button>
     </div>
-    <p class="mt-1 text-[11px] text-white/60">Click a highlighted unit on the board or below.</p>
+    <p v-if="ability.createTerrain" class="mt-1 text-[11px] text-white/60">
+      Click a blue square on the board. Any Ice Wall already on the field shatters.
+    </p>
+    <p v-else class="mt-1 text-[11px] text-white/60">Click a highlighted unit on the board or below.</p>
     <ul class="mt-2 space-y-1">
       <li v-for="o in options" :key="o.unitId">
         <button
@@ -36,6 +51,18 @@ function unitName(id: string) {
           @click="store.chooseTarget(o.unitId)"
         >
           {{ unitName(o.unitId) }}
+          <span v-if="o.reason" class="block font-normal">{{ o.reason }}</span>
+        </button>
+      </li>
+      <li v-for="o in store.terrainOptions" :key="o.unitId">
+        <button
+          type="button"
+          class="w-full rounded border border-black/60 px-2 py-1 text-left text-xs"
+          :class="o.reason ? 'cursor-not-allowed bg-black/30 text-white/50' : 'bg-[#9fd8f5] font-bold text-black'"
+          :title="o.reason ?? 'Valid target'"
+          @click="store.chooseTerrainTarget(o.unitId)"
+        >
+          {{ terrainLabel(o.unitId) }}
           <span v-if="o.reason" class="block font-normal">{{ o.reason }}</span>
         </button>
       </li>

@@ -5,6 +5,13 @@ export const rangeSchema = z.object({
   max: z.number().int().min(0),
 })
 
+const statusIdSchema = z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed'])
+
+const statusGainSchema = z.object({
+  status: z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']),
+  count: z.number().int().min(1),
+})
+
 export const abilitySchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -16,6 +23,42 @@ export const abilitySchema = z.object({
   text: z.string().optional(),
   exhaust: z.boolean().optional(),
   usage: z.number().int().optional(),
+  /** Status tokens the target gains when the attack hits (rules 16-status-effects). */
+  onHit: z.array(statusGainSchema).optional(),
+  onCrit: z.array(statusGainSchema).optional(),
+  area: z.enum(['all', 'enemies']).optional(),
+  choose: statusGainSchema.optional(),
+  splash: z.object({ range: z.number().int().min(0) }).optional(),
+  self: z
+    .object({
+      heal: z.number().int().min(1).optional(),
+      healDice: z.number().int().min(1).optional(),
+      healModifier: z.number().int().optional(),
+      energy: z.number().int().min(1).optional(),
+      statuses: z.array(statusGainSchema).optional(),
+    })
+    .optional(),
+  noCounter: z.boolean().optional(),
+  targetsSelf: z.boolean().optional(),
+  passive: z.boolean().optional(),
+  corruptOnDown: z.boolean().optional(),
+  consume: z
+    .object({
+      kind: z.enum(['corrupted', 'downed']),
+      range: z.number().int().min(0).optional(),
+      corrupt: z.boolean().optional(),
+    })
+    .optional(),
+  raise: z.object({ hp: z.number().int().min(1) }).optional(),
+  drain: z.boolean().optional(),
+  removeTerrain: z.object({ range: z.number().int().min(0) }).optional(),
+  xFromStatus: statusIdSchema.optional(),
+  boostFromStatus: statusIdSchema.optional(),
+  bonusDicePerTargetStatus: z.object({ status: statusIdSchema, dice: z.number().int().min(1) }).optional(),
+  onDamageHealSelfDice: z.number().int().min(1).optional(),
+  critBlocksShield: z.boolean().optional(),
+  blast: z.object({ range: z.number().int().min(0) }).optional(),
+  createTerrain: z.object({ kind: z.enum(['ice-wall']), breakable: z.number().int().min(1) }).optional(),
 })
 
 export const characterSchema = z.object({
@@ -31,6 +74,7 @@ export const characterSchema = z.object({
   slots: z.object({
     gear: z.number().int().min(0),
     trait: z.number().int().min(0),
+    power: z.number().int().min(0),
   }),
   abilities: z.array(abilitySchema),
   passive: z.string().optional(),
@@ -69,7 +113,7 @@ export const upgradeSchema = z.object({
   id: z.string(),
   name: z.string(),
   points: z.number().int().min(0),
-  slot: z.enum(['gear', 'trait']),
+  slot: z.enum(['gear', 'trait', 'power']),
   restrictions: z
     .object({
       factions: z.array(z.enum(['heroes', 'villains'])).optional(),
@@ -90,11 +134,41 @@ export const upgradeSchema = z.object({
     .optional(),
 })
 
+const count = z.number().int().min(1)
+const epicRange = z.number().int().min(0)
+const epicEffectSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('heal'),
+    who: z.enum(['self', 'allies', 'corrupted']),
+    hp: z.union([count, z.literal('max')]),
+    range: epicRange.optional(),
+  }),
+  z.object({ type: z.literal('healShared'), total: count }),
+  z.object({ type: z.literal('removeTokens') }),
+  z.object({ type: z.literal('boostEnergy'), amount: count }),
+  z.object({ type: z.literal('raise'), hp: count }),
+  z.object({ type: z.literal('move'), who: z.enum(['allies', 'corrupted']), spaces: count }),
+  z.object({ type: z.literal('spawnCorrupted'), range: epicRange }),
+  z.object({
+    type: z.literal('status'),
+    who: z.enum(['self', 'enemies', 'chosen-enemy']),
+    status: statusIdSchema,
+    count,
+    range: epicRange.optional(),
+  }),
+  z.object({ type: z.literal('freeMovement'), amount: count }),
+  z.object({ type: z.literal('finalShot'), abilityId: z.string() }),
+  z.object({ type: z.literal('removeEnergy') }),
+  z.object({ type: z.literal('damageWithStatus'), status: statusIdSchema, damage: count }),
+  z.object({ type: z.literal('createTerrain'), kind: z.enum(['ice-wall']), breakable: count, range: epicRange }),
+])
+
 export const epicSchema = z.object({
   id: z.string(),
   name: z.string(),
   characterId: z.string().optional(),
   text: z.string(),
+  effects: epicEffectSchema.array().min(1),
 })
 
 export const statusSchema = z.object({

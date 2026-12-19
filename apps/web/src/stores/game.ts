@@ -3,12 +3,32 @@ import { computed, ref, toRaw } from 'vue'
 import {
   abilityNeedsTarget,
   abilityTargets,
+  consumeError,
+  createTerrainSquares,
+  epicMoveCells,
+  epicOptionsFor,
+  getEpic,
+  terrainTargets,
   applyAction,
   canActWith as canActWithSel,
   canEditSeat as canEditSeatSel,
   canPlayEpicNow as canPlayEpicNowSel,
   canSeeEpicHand as canSeeEpicHandSel,
   canStart as canStartSel,
+  claimableObjectives,
+  dropSquareOk,
+  objectivePlacement,
+  terrainPlacementError,
+  placementError,
+  nextBuilding,
+  suggestBuilding,
+  BUILDING_SIZE,
+  type EntranceDir,
+  zoneAt,
+  allZoneSquares,
+  MAP_SIZE,
+  SPECIAL_TARGET,
+  TERRAIN_PER_PLAYER,
   createMatchState,
   findUnit,
   firstReadyUnit,
@@ -57,10 +77,26 @@ export type LocalGame = MatchState
 export type { DiceRollView, EpicZone, ReachCell, TargetOption } from '@astrum/game'
 export type TargetState = 'valid' | 'invalid' | null
 
+/** An Epic Card being played, with the choices made so far. */
+export interface EpicDraft {
+  cardId: string
+  /** Ally a generic card refreshes. */
+  targetUnitId: string | null
+  /** Unit the card's text selects. */
+  unitId: string | null
+  square: { x: number; y: number } | null
+  /** Token to remove, by unit id (Calm Yourself). */
+  tokens: Record<string, StatusId>
+  /** HP to heal, by unit id (Restore). */
+  heals: Record<string, number>
+}
+
 export const useGameStore = defineStore('game', () => {
   const game = ref<LocalGame | null>(null)
   const selectedUnitId = ref<string | null>(null)
-  const selectedBuildingId = ref<string | null>(null)
+  /** Where this device is about to place its building (top-left corner), shown as a ghost. */
+  const buildingSpot = ref<{ x: number; y: number } | null>(null)
+  const buildingEntrance = ref<EntranceDir>('S')
   const mode = ref<'offline' | 'online'>('offline')
   const mySeat = ref<SeatId | null>('A')
 
@@ -86,7 +122,16 @@ export const useGameStore = defineStore('game', () => {
 
   const selectedUnit = computed(() => (game.value ? findUnit(game.value, selectedUnitId.value) : null))
   const activatingUnitId = computed(() => game.value?.activation?.unitId ?? null)
-  const reachCells = computed(() => (game.value ? reachCellsFor(game.value, selectedUnitId.value) : []))
+  const myTurn = computed(() =>
+    Boolean(game.value && (game.value.playMode === 'local' || mySeat.value === game.value.activeSeat)),
+  )
+  /** Epic movement this device may take now (Forward, Go Forth My Minions). */
+  const epicMoves = computed(() => (myTurn.value ? (game.value?.epicMoves ?? null) : null))
+  const reachCells = computed(() => {
+    if (!game.value || epicDraft.value) return []
+    if (epicMoves.value) return epicMoveCells(game.value, selectedUnitId.value)
+    return reachCellsFor(game.value, selectedUnitId.value)
+  })
   const reachableKeys = computed(() => new Set(reachCells.value.map((c) => c.key)))
   /** Attack/heal ability waiting for the player to pick a target (selected unit's). */
   const targetingAbilityId = ref<string | null>(null)
@@ -95,14 +140,147 @@ export const useGameStore = defineStore('game', () => {
     if (!u || !targetingAbilityId.value) return null
     return unitAbilities(u).find((a) => a.id === targetingAbilityId.value) ?? null
   })
-  const targetOptions = computed(() =>
-    game.value && targetingAbilityId.value
-      ? abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
+  /** Targeting the free shot from No One Escapes Me: only units already targeted count. */
+  const targetingFinalShot = ref(false)
+  const targetOptions = computed(() => {
+    if (!game.value || !targetingAbilityId.value) return []
+    const options = abilityTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
+    if (!targetingFinalShot.value) return options
+    const targeted = game.value.activation?.targeted ?? []
+    return options.filter((o) => targeted.includes(o.unitId))
+  })
+  /** Tokens to spend/discard for the ability being targeted (Blaze's Heat boost). */
+  const targetingX = ref<number | null>(null)
+  /** Reuse: the Downed unit chosen to remove, before choosing who to heal. */
+  const consumePick = ref<string | null>(null)
+  /** Step 1 of Reuse: Downed units it could remove (with the reason if not). */
+  const consumeOptions = computed(() => {
+    const ab = targetingAbility.value
+    const u = selectedUnit.value
+    if (!game.value || !u || !ab?.consume || ab.kind !== 'heal' || consumePick.value) return []
+    return game.value.units
+      .filter((t) => t.downed && !t.removed)
+      .map((t) => ({ unitId: t.id, reason: consumeError(u, ab, t) }))
+  })
+  /** Breakable terrain (Ice Walls) the targeting attack could hit instead of a unit. */
+  const terrainOptions = computed(() =>
+    game.value && targetingAbilityId.value && !targetingFinalShot.value
+      ? terrainTargets(game.value, selectedUnitId.value, targetingAbilityId.value)
       : [],
   )
+  /** Squares the targeting ability could create terrain on (Frozen Barrier). */
+  const terrainSquares = computed(() =>
+    game.value && targetingAbility.value?.createTerrain
+      ? new Set(createTerrainSquares(game.value, selectedUnitId.value, targetingAbility.value.id))
+      : new Set<string>(),
+  )
+  // --- playing an Epic Card ---------------------------------------------------------
+  const epicDraftState = ref<EpicDraft | null>(null)
+  /** The Epic Card being played, while it still can be. */
+  const epicDraft = computed(() => {
+    const d = epicDraftState.value
+    const g = game.value
+    return d && g && canPlayEpicNowSel(g, mySeat.value) && g.epics[g.activeSeat].hand.includes(d.cardId) ? d : null
+  })
+  const epicOptions = computed(() =>
+    game.value && epicDraft.value ? epicOptionsFor(game.value, epicDraft.value.cardId, epicDraft.value.targetUnitId) : null,
+  )
+  const epicSquares = computed(() => new Set(epicOptions.value?.square?.keys ?? []))
+  const epicError = ref<string | null>(null)
   /** Last rejected target choice, shown next to the target list. */
   const targetError = ref<string | null>(null)
   const pendingRoll = computed(() => (game.value ? pendingRollSel(game.value) : null))
+
+  // --- scenario objectives ---------------------------------------------------------
+  /** 'buildings' or 'objectives' while in setup, null otherwise. */
+  const setupStep = computed(() =>
+    game.value?.status === 'setup' ? (game.value.setupStep ?? 'buildings') : null,
+  )
+  /** Rules 02-game-setup: Player B chooses the scenario (anyone in local hotseat). */
+  const canChooseScenario = computed(
+    () =>
+      (setupStep.value === 'buildings' || setupStep.value === 'terrain') &&
+      (game.value?.playMode === 'local' || mySeat.value === 'B'),
+  )
+  /** Whether this device places the next building. */
+  const canPlaceBuilding = computed(() => {
+    const g = game.value
+    if (setupStep.value !== 'buildings' || !g?.setupSeat) return false
+    return g.playMode === 'local' || mySeat.value === g.setupSeat
+  })
+  const buildingDraft = computed(() =>
+    game.value && canPlaceBuilding.value && buildingSpot.value
+      ? nextBuilding(game.value.buildings, buildingSpot.value.x, buildingSpot.value.y, buildingEntrance.value)
+      : null,
+  )
+  /** Why the building cannot stand where it is aimed. */
+  const buildingError = computed(() =>
+    game.value && buildingDraft.value ? placementError(buildingDraft.value, game.value.buildings) : null,
+  )
+  /** Whether this device answers for `u`'s Shield (its player, or anyone in local hotseat). */
+  function canChooseShield(u: UnitState) {
+    return Boolean(game.value && (game.value.playMode === 'local' || mySeat.value === u.seat))
+  }
+  /** Whether this device places the next terrain block. */
+  const canPlaceTerrain = computed(() => {
+    const g = game.value
+    if (setupStep.value !== 'terrain' || !g?.setupSeat) return false
+    return g.playMode === 'local' || mySeat.value === g.setupSeat
+  })
+  /** Whether this device may deploy `seat`'s units now. */
+  function canDeploySeat(seat: SeatId): boolean {
+    return setupStep.value === 'deploy' && (game.value?.playMode === 'local' || mySeat.value === seat)
+  }
+  const terrainCount = (seat: SeatId) => (game.value?.terrain ?? []).filter((t) => t.owner === seat).length
+  /**
+   * Squares this device may click right now during a placement step (terrain, objective
+   * tokens, a dropped token), highlighted on the board.
+   */
+  const placementCells = computed(() => {
+    const g = game.value
+    const keys = new Set<string>()
+    if (!g) return keys
+    const each = (fn: (x: number, y: number) => boolean) => {
+      for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++) if (fn(x, y)) keys.add(`${x},${y}`)
+    }
+    const deployer = selectedUnit.value
+    if (epicSquares.value.size) {
+      for (const k of epicSquares.value) keys.add(k)
+    } else if (terrainSquares.value.size) {
+      for (const k of terrainSquares.value) keys.add(k)
+    } else if (setupStep.value === 'deploy' && deployer && canDeploySeat(deployer.seat)) {
+      for (const p of allZoneSquares()) {
+        const zone = zoneAt(p.x, p.y)
+        const claimed = g.units.some((o) => o.seat !== deployer.seat && zoneAt(o.pos.x, o.pos.y) === zone)
+        if (!claimed) keys.add(`${p.x},${p.y}`)
+      }
+    } else if (canPlaceBuilding.value) {
+      // Squares the building's center may go on.
+      const half = Math.floor(BUILDING_SIZE / 2)
+      each((x, y) => !placementError(nextBuilding(g.buildings, x - half, y - half, buildingEntrance.value), g.buildings))
+    } else if (canPlaceTerrain.value) {
+      each((x, y) => !terrainPlacementError(x, y, g.buildings, g.terrain ?? []))
+    } else if (canPlaceObjective.value && g.scenarioId !== SPECIAL_TARGET && g.setupSeat) {
+      each((x, y) => !('error' in objectivePlacement(g, g.setupSeat!, { x, y })))
+    } else if (myPendingDrop.value) {
+      const from = myPendingDrop.value.from
+      each((x, y) => dropSquareOk(from, x, y))
+    }
+    return keys
+  })
+  /** Whether this device places the next setup objective token. */
+  const canPlaceObjective = computed(() => {
+    const g = game.value
+    if (setupStep.value !== 'objectives' || !g?.setupSeat) return false
+    return g.playMode === 'local' || mySeat.value === g.setupSeat
+  })
+  /** A dropped token this device may place now (the first, if several). */
+  const myPendingDrop = computed(() => {
+    const g = game.value
+    if (g?.status !== 'playing') return null
+    return (g.pendingDrops ?? []).find((d) => g.playMode === 'local' || d.seat === mySeat.value) ?? null
+  })
+  const claimable = computed(() => (game.value ? claimableObjectives(game.value, selectedUnitId.value) : []))
 
   /** Run an action through the rules engine and adopt the resulting state. */
   function dispatch(action: MatchAction): ApplyResult | null {
@@ -176,7 +354,9 @@ export const useGameStore = defineStore('game', () => {
   function rebuildOnlineView() {
     if (!lastPublic) return
     const pub = lastPublic.state
-    const uidSeat = online.value?.seat ?? null
+    // The opening roll can swap the seats, so find this player by uid.
+    const uid = online.value?.uid
+    const uidSeat = (['A', 'B'] as const).find((s) => uid && pub.players[s].uid === uid) ?? online.value?.seat ?? null
     mySeat.value = uidSeat
     game.value = viewMatchState(pub, lastPrivate, uidSeat)
   }
@@ -291,10 +471,10 @@ export const useGameStore = defineStore('game', () => {
     switch (e.type) {
       case 'matchStarted':
         selectedUnitId.value = null
-        selectedBuildingId.value = null
+        buildingSpot.value = null
         break
       case 'setupConfirmed':
-        selectedBuildingId.value = null
+        buildingSpot.value = null
         selectedUnitId.value = firstReadyUnit(state, 'A')?.id ?? null
         break
       case 'epicPlayed':
@@ -302,10 +482,12 @@ export const useGameStore = defineStore('game', () => {
         break
       case 'activationEnded':
         cancelTargeting()
+        cancelEpic()
         selectedUnitId.value = firstReadyUnit(state, e.nextSeat)?.id ?? null
         break
       case 'matchFinished':
         cancelTargeting()
+        cancelEpic()
         break
     }
   }
@@ -342,7 +524,7 @@ export const useGameStore = defineStore('game', () => {
     game.value = createMatchState({ code, hostName: name, now: Date.now() })
     mode.value = 'offline'
     mySeat.value = 'A'
-    selectedBuildingId.value = null
+    buildingSpot.value = null
     return code
   }
 
@@ -357,6 +539,10 @@ export const useGameStore = defineStore('game', () => {
 
   function setReady(seat: SeatId, ready: boolean) {
     dispatch({ type: 'setReady', seat, ready })
+  }
+
+  function rollOpening(seat: SeatId) {
+    dispatch({ type: 'rollOpening', seat })
   }
 
   function setFaction(seat: SeatId, faction: Faction) {
@@ -381,32 +567,91 @@ export const useGameStore = defineStore('game', () => {
 
   // --- setup ---------------------------------------------------------------------
 
-  function selectBuilding(id: string) {
-    selectedUnitId.value = null
-    selectedBuildingId.value = selectedBuildingId.value === id ? null : id
+  /** Put the building being placed with its center on (x, y). */
+  function aimBuilding(x: number, y: number) {
+    if (!canPlaceBuilding.value) return
+    const half = Math.floor(BUILDING_SIZE / 2)
+    buildingSpot.value = { x: x - half, y: y - half }
   }
 
-  function clearBuildingSelection() {
-    selectedBuildingId.value = null
+  function rotateBuilding() {
+    const order = ['N', 'E', 'S', 'W'] as const
+    buildingEntrance.value = order[(order.indexOf(buildingEntrance.value) + 1) % order.length]
   }
 
-  function moveBuildingTo(x: number, y: number) {
-    if (!selectedBuildingId.value) return
-    dispatch({ type: 'moveBuilding', buildingId: selectedBuildingId.value, x, y })
+  /** Aim the building at a legal spot from the standard layout. */
+  function suggestBuildingSpot() {
+    const b = canPlaceBuilding.value && game.value ? suggestBuilding(game.value.buildings) : null
+    if (!b) return
+    buildingSpot.value = { x: b.x, y: b.y }
+    buildingEntrance.value = b.entrance
   }
 
-  function rotateBuildingEntrance() {
-    if (!selectedBuildingId.value) return
-    dispatch({ type: 'rotateBuildingEntrance', buildingId: selectedBuildingId.value })
+  function placeBuilding() {
+    const b = buildingDraft.value
+    if (!b) return
+    const res = dispatch({ type: 'placeBuilding', x: b.x, y: b.y, entrance: b.entrance })
+    if (res?.ok) buildingSpot.value = null
   }
 
-  function confirmSetup() {
-    dispatch({ type: 'confirmSetup' })
+  function setScenario(scenarioId: string) {
+    dispatch({ type: 'setScenario', scenarioId })
+  }
+
+  function deploySelectedTo(x: number, y: number) {
+    const u = selectedUnit.value
+    if (!u || !canDeploySeat(u.seat)) return
+    dispatch({ type: 'deployUnit', unitId: u.id, x, y })
+  }
+
+  function finishDeploy(seat: SeatId) {
+    dispatch({ type: 'finishDeploy', seat })
+  }
+
+  function placeTerrainAt(x: number, y: number) {
+    dispatch({ type: 'placeTerrain', x, y })
+  }
+
+  function finishTerrain() {
+    dispatch({ type: 'finishTerrain' })
+  }
+
+  function placeObjectiveAt(x: number, y: number) {
+    dispatch({ type: 'placeObjective', x, y })
+  }
+
+  function objectiveAction(objectiveId: string) {
+    if (!selectedUnitId.value) return
+    cancelTargeting()
+    resolvePendingRoll()
+    dispatch({ type: 'objectiveAction', unitId: selectedUnitId.value, objectiveId })
+  }
+
+  function dropObjectiveAt(x: number, y: number) {
+    const drop = myPendingDrop.value
+    if (drop) dispatch({ type: 'dropObjective', objectiveId: drop.objectiveId, x, y })
   }
 
   // --- play ------------------------------------------------------------------------
 
   function selectUnit(id: string) {
+    // Special Target setup: clicking one of your units puts the objective token on it.
+    if (setupStep.value === 'objectives' && game.value?.scenarioId === SPECIAL_TARGET) {
+      dispatch({ type: 'placeObjective', unitId: id })
+      return
+    }
+    // While playing an Epic Card, clicking a unit picks it for the card.
+    if (epicDraft.value) {
+      const option = epicOptions.value?.unit?.options.find((o) => o.unitId === id)
+      const u = game.value ? findUnit(game.value, id) : null
+      if (option) {
+        epicError.value = option.reason
+        if (!option.reason) updateEpicDraft({ unitId: id })
+      } else if (!getEpic(epicDraft.value.cardId)?.characterId && u && u.seat === game.value?.activeSeat && !u.downed) {
+        updateEpicDraft({ targetUnitId: id })
+      }
+      return
+    }
     // While choosing a target, clicking another unit (board or list) targets it.
     if (targetingAbilityId.value && id !== selectedUnitId.value) {
       chooseTarget(id)
@@ -414,59 +659,148 @@ export const useGameStore = defineStore('game', () => {
     }
     if (id !== selectedUnitId.value) cancelTargeting()
     selectedUnitId.value = id
-    selectedBuildingId.value = null
   }
 
   function cancelTargeting() {
     targetingAbilityId.value = null
     targetError.value = null
+    consumePick.value = null
+    targetingX.value = null
+    targetingFinalShot.value = false
   }
 
   /** Apply a roll still open for rerolls before the acting player does something else. */
   function resolvePendingRoll() {
-    if (pendingRoll.value) dispatch({ type: 'resolveRoll' })
+    // While a Shield decision is open the roll cannot be applied yet.
+    if (pendingRoll.value && !pendingRoll.value.awaitingShield) dispatch({ type: 'resolveRoll' })
+  }
+
+  function chooseShield(unitId: string, spend: boolean) {
+    dispatch({ type: 'chooseShield', unitId, spend })
   }
 
   function moveSelectedTo(x: number, y: number) {
     if (!selectedUnitId.value) return
     // Clicks on units also reach the grid; only legal destinations do anything.
     if (!reachableKeys.value.has(`${x},${y}`)) return
+    if (epicMoves.value) {
+      const res = dispatch({ type: 'epicMove', unitId: selectedUnitId.value, x, y })
+      if (res?.ok) selectedUnitId.value = afterEpicMoves(res.state)
+      return
+    }
     cancelTargeting()
     resolvePendingRoll()
     dispatch({ type: 'moveUnit', unitId: selectedUnitId.value, x, y })
   }
 
   /** Attack/heal abilities enter targeting mode; others are used right away. */
-  function useAbility(ability: Ability) {
+  /**
+   * `x`: status tokens to spend on an X-cost ability (Nova Burst: Heat) or to discard for a
+   * boost (Blaze's Basic Attack: Heat).
+   */
+  function useAbility(ability: Ability, x?: number) {
     if (!selectedUnitId.value) return
-    if (abilityNeedsTarget(ability)) {
+    if (abilityNeedsTarget(ability) || ability.createTerrain || ability.removeTerrain) {
       const same = targetingAbilityId.value === ability.id
       cancelTargeting()
-      if (!same) targetingAbilityId.value = ability.id
+      if (!same) {
+        targetingAbilityId.value = ability.id
+        targetingX.value = x ?? null
+      }
       return
     }
     cancelTargeting()
     resolvePendingRoll()
-    dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id })
+    dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id, x: x ?? null })
   }
 
   function chooseTarget(targetUnitId: string) {
     const abilityId = targetingAbilityId.value
     if (!abilityId || !selectedUnitId.value) return
+    // Reuse step 1: pick the Downed unit to remove.
+    if (consumeOptions.value.length) {
+      const pick = consumeOptions.value.find((o) => o.unitId === targetUnitId)
+      if (!pick) return
+      if (pick.reason) targetError.value = pick.reason
+      else {
+        consumePick.value = targetUnitId
+        targetError.value = null
+      }
+      return
+    }
     const option = targetOptions.value.find((o) => o.unitId === targetUnitId)
     if (option?.reason) {
       targetError.value = option.reason
       return
     }
     resolvePendingRoll()
-    const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId, targetUnitId })
+    const res = dispatch({
+      type: 'useAbility',
+      unitId: selectedUnitId.value,
+      abilityId,
+      targetUnitId,
+      consumeUnitId: consumePick.value,
+      x: targetingX.value,
+      finalShot: targetingFinalShot.value,
+    })
     if (res?.ok) cancelTargeting()
     else targetError.value = res?.error ?? null
   }
 
+  /** Attack a Breakable terrain piece with the targeting ability. */
+  function chooseTerrainTarget(terrainId: string) {
+    const abilityId = targetingAbilityId.value
+    if (!abilityId || !selectedUnitId.value) return
+    const option = terrainOptions.value.find((o) => o.unitId === terrainId)
+    if (!option) return
+    if (option.reason) {
+      targetError.value = option.reason
+      return
+    }
+    resolvePendingRoll()
+    const res = dispatch({
+      type: 'useAbility',
+      unitId: selectedUnitId.value,
+      abilityId,
+      targetTerrainId: terrainId,
+      x: targetingX.value,
+    })
+    if (res?.ok) cancelTargeting()
+    else targetError.value = res?.error ?? null
+  }
+
+  /**
+   * A board click while targeting: create terrain there (Frozen Barrier), or attack the
+   * Breakable terrain on it. Returns whether the click was used.
+   */
+  function targetSquare(x: number, y: number): boolean {
+    const ability = targetingAbility.value
+    if (!ability || !selectedUnitId.value || !game.value) return false
+    if (ability.createTerrain) {
+      resolvePendingRoll()
+      const res = dispatch({ type: 'useAbility', unitId: selectedUnitId.value, abilityId: ability.id, targetSquare: { x, y } })
+      if (res?.ok) cancelTargeting()
+      else targetError.value = res?.error ?? null
+      return true
+    }
+    const piece = (game.value.terrain ?? []).find(
+      (t) => t.x === x && t.y === y && (ability.removeTerrain || t.breakable !== undefined),
+    )
+    if (piece) {
+      chooseTerrainTarget(piece.id)
+      return true
+    }
+    return false
+  }
+
   function targetStateFor(unitId: string): TargetState {
+    if (epicDraft.value) {
+      const pick = epicOptions.value?.unit?.options.find((o) => o.unitId === unitId)
+      return pick ? (pick.reason ? 'invalid' : 'valid') : null
+    }
     if (!targetingAbilityId.value) return null
-    const option = targetOptions.value.find((o) => o.unitId === unitId)
+    const list = consumeOptions.value.length ? consumeOptions.value : targetOptions.value
+    const option = list.find((o) => o.unitId === unitId)
     if (!option) return null
     return option.reason ? 'invalid' : 'valid'
   }
@@ -475,8 +809,12 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'rerollDice', indices })
   }
 
-  function applyRoll() {
-    dispatch({ type: 'resolveRoll' })
+  /**
+   * `chosenUnitId`: who gains a `choose` status (Timber!) when several targets were hit.
+   * `removeStatus`: a token Divinity removes from the unit she heals.
+   */
+  function applyRoll(chosenUnitId?: string | null, removeStatus?: StatusId | null) {
+    dispatch({ type: 'resolveRoll', chosenUnitId: chosenUnitId ?? null, removeStatus: removeStatus ?? null })
   }
 
   function defend() {
@@ -498,9 +836,79 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'endActivation', unitId: selectedUnitId.value })
   }
 
+  /** Aim the free shot from No One Escapes Me. */
+  function startFinalShot() {
+    const ability = selectedUnit.value?.finalShot
+    cancelTargeting()
+    if (!ability) return
+    targetingAbilityId.value = ability
+    targetingFinalShot.value = true
+  }
+
+  /** Start playing an Epic Card. Cards with nothing to choose are played right away. */
   function playEpic(cardId: string) {
-    resolvePendingRoll()
-    dispatch({ type: 'playEpic', cardId, targetUnitId: selectedUnitId.value })
+    const g = game.value
+    const card = getEpic(cardId)
+    if (!g || !card) return
+    cancelTargeting()
+    const selected = selectedUnit.value
+    const targetUnitId = selected && selected.seat === g.activeSeat && !selected.downed ? selected.id : null
+    epicDraftState.value = { cardId, targetUnitId, unitId: null, square: null, tokens: {}, heals: {} }
+    epicError.value = null
+    const o = epicOptionsFor(g, cardId, targetUnitId)
+    if (card.characterId && !o?.unit && !o?.square && !o?.tokens && !o?.heals) confirmEpic()
+  }
+
+  function updateEpicDraft(patch: Partial<EpicDraft>) {
+    if (!epicDraftState.value) return
+    epicDraftState.value = { ...epicDraftState.value, ...patch }
+    epicError.value = null
+  }
+
+  function cancelEpic() {
+    epicDraftState.value = null
+    epicError.value = null
+  }
+
+  /** A board click while playing a card that places something. Returns whether it was used. */
+  function chooseEpicSquare(x: number, y: number): boolean {
+    if (!epicDraft.value) return false
+    if (epicSquares.value.has(`${x},${y}`)) updateEpicDraft({ square: { x, y } })
+    return true
+  }
+
+  function confirmEpic() {
+    const d = epicDraftState.value
+    if (!d) return
+    const res = dispatch({
+      type: 'playEpic',
+      cardId: d.cardId,
+      targetUnitId: d.targetUnitId,
+      choices: {
+        unitId: d.unitId,
+        square: d.square ? { ...d.square } : null,
+        removeTokens: Object.entries(d.tokens).map(([unitId, status]) => ({ unitId, status })),
+        heals: Object.entries(d.heals)
+          .filter(([, hp]) => hp > 0)
+          .map(([unitId, hp]) => ({ unitId, hp })),
+      },
+    })
+    if (!res?.ok) {
+      epicError.value = res?.error ?? null
+      return
+    }
+    cancelEpic()
+    if (res.state.epicMoves) selectedUnitId.value = res.state.epicMoves.unitIds[0]
+  }
+
+  /** Next unit with Epic movement to take, or else the first that can activate. */
+  function afterEpicMoves(state: MatchState): string | null {
+    return state.epicMoves?.unitIds[0] ?? firstReadyUnit(state, state.activeSeat)?.id ?? null
+  }
+
+  function finishEpicMoves() {
+    const res = dispatch({ type: 'finishEpicMoves' })
+    if (res?.ok) selectedUnitId.value = afterEpicMoves(res.state)
   }
 
   function drawEpicForSeat(seat: SeatId) {
@@ -515,11 +923,25 @@ export const useGameStore = defineStore('game', () => {
     dispatch({ type: 'toggleStatus', unitId, status })
   }
 
+  function adjustStatus(unitId: string, status: StatusId, delta: number) {
+    dispatch({ type: 'adjustStatus', unitId, status, delta })
+  }
+
   return {
     game,
     selectedUnitId,
     selectedUnit,
-    selectedBuildingId,
+    canPlaceBuilding,
+    buildingDraft,
+    buildingError,
+    buildingEntrance,
+    canChooseShield,
+    chooseShield,
+    rollOpening,
+    aimBuilding,
+    rotateBuilding,
+    suggestBuildingSpot,
+    placeBuilding,
     activatingUnitId,
     reachableKeys,
     reachCells,
@@ -530,6 +952,11 @@ export const useGameStore = defineStore('game', () => {
     pendingRoll,
     cancelTargeting,
     chooseTarget,
+    chooseTerrainTarget,
+    consumeOptions,
+    consumePick,
+    targetSquare,
+    terrainOptions,
     targetStateFor,
     rerollDice,
     applyRoll,
@@ -557,18 +984,43 @@ export const useGameStore = defineStore('game', () => {
     clearTeam,
     canStart,
     startMatch,
-    confirmSetup,
-    selectBuilding,
-    clearBuildingSelection,
-    moveBuildingTo,
-    rotateBuildingEntrance,
+    setupStep,
+    canChooseScenario,
+    canPlaceObjective,
+    canPlaceTerrain,
+    terrainCount,
+    terrainPerPlayer: TERRAIN_PER_PLAYER,
+    placementCells,
+    placeTerrainAt,
+    finishTerrain,
+    canDeploySeat,
+    deploySelectedTo,
+    finishDeploy,
+    myPendingDrop,
+    claimable,
+    setScenario,
+    placeObjectiveAt,
+    objectiveAction,
+    dropObjectiveAt,
     quickStart,
     selectUnit,
     moveSelectedTo,
     adjustStat,
     toggleStatus,
+    adjustStatus,
     useAbility,
     playEpic,
+    epicDraft,
+    epicOptions,
+    epicError,
+    updateEpicDraft,
+    cancelEpic,
+    confirmEpic,
+    chooseEpicSquare,
+    epicMoves,
+    finishEpicMoves,
+    startFinalShot,
+    targetingFinalShot,
     drawEpicForSeat,
     rollAttack,
     endActivation,

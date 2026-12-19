@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Billboard } from '@tresjs/cientos'
 import { getCharacter, type UnitState } from '@astrum/game'
+import { ELEVATION_STEP } from './layout'
 
 const props = defineProps<{
   unit: UnitState
@@ -23,7 +24,7 @@ const color = computed(() =>
 
 <template>
   <TresGroup
-    :position="[unit.pos.x, unit.pos.elev ?? 0, unit.pos.y]"
+    :position="[unit.pos.x, (unit.pos.elev ?? 0) * ELEVATION_STEP, unit.pos.y]"
     @click.stop="emit('select')"
   >
     <!-- base -->

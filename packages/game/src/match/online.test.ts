@@ -1,3 +1,4 @@
+import { DEFAULT_BUILDINGS } from './board.js'
 import { describe, expect, it } from 'vitest'
 import { allEpics } from '../content/bundle.js'
 import { applyAction, type MatchContext } from './reducer.js'
@@ -40,10 +41,17 @@ function playingWithHands(): MatchState {
   const lists = listsWithEpics()
   let s = createMatchState({ code: 'ONLN01', playMode: 'online', now: 0 })
   s = ok(s, { type: 'joinSeat', seat: 'B', uid: 'u-b', name: 'Bob' })
+  s = { ...s, opening: null }
   s = ok(s, { type: 'assignTeam', seat: 'A', list: lists.A })
   s = ok(s, { type: 'assignTeam', seat: 'B', list: lists.B })
   s = ok(s, { type: 'startMatch' })
-  s = ok(s, { type: 'confirmSetup' })
+  for (const { x, y, entrance } of DEFAULT_BUILDINGS) s = ok(s, { type: 'placeBuilding', x, y, entrance })
+  s = ok(s, { type: 'finishTerrain' })
+  s = ok(s, { type: 'finishTerrain' })
+  // Control Point: B, A, B place objective tokens in buildings.
+  for (const [x, y] of [[8, 8], [13, 8], [8, 13]]) s = ok(s, { type: 'placeObjective', x, y })
+  s = ok(s, { type: 'finishDeploy', seat: 'A' })
+  s = ok(s, { type: 'finishDeploy', seat: 'B' })
   s = ok(s, { type: 'drawEpic', seat: 'A' })
   s = ok(s, { type: 'drawEpic', seat: 'B' })
   s = ok(s, { type: 'drawEpic', seat: 'B' })
