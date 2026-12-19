@@ -50,6 +50,7 @@
   // TTL: Firestore deletes these docs some time after `expiresAt` passes.
   "fieldOverrides": [
     { "collectionGroup": "games", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
-    { "collectionGroup": "codes", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
+    { "collectionGroup": "codes", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "rateLimits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
   ]
 }

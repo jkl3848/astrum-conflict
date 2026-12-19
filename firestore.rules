@@ -6,6 +6,7 @@ rules_version = '2';
 //
 // Collections only the server touches and clients never read:
 //   codes/{code}            join-code reservations (createGame / joinGame)
+//   rateLimits/{key}        recent calls per player and network (createGame / joinGame)
 // They have no match block below, so all client access is denied.
 service cloud.firestore {
   match /databases/{database}/documents {

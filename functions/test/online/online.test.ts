@@ -8,6 +8,7 @@ import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth'
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, type Firestore } from 'firebase/firestore'
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions'
 import { DEFAULT_BUILDINGS, allEpics, sampleLists, type MatchAction, type PublicMatchState, type TeamList } from '@astrum/game'
+import { LIMITS } from '../../src/rateLimit'
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-astrum-online'
 
@@ -99,6 +100,15 @@ describe('online match through the emulators', () => {
     await expectError(call(stranger, 'joinGame', { code: 'ZZZZZZ' }), 'not-found')
     await expectError(dispatch(stranger, { type: 'setReady', seat: 'A', ready: true }), 'permission-denied')
     await expect(getDoc(doc(stranger.db, 'games', gameId))).rejects.toMatchObject({ code: 'permission-denied' })
+  })
+
+  it('limits how many games one player can create', async () => {
+    const create = () => call(stranger, 'createGame', { name: 'Zed' })
+    for (let i = 0; i < LIMITS.createGame.player.max; i++) await create()
+    await expectError(create(), 'resource-exhausted', /Wait 60 minutes/)
+    // Other players are not affected.
+    await call(guest, 'createGame', { name: 'Bob' })
+    await expect(getDoc(doc(stranger.db, 'rateLimits', `createGame:player:${stranger.uid}`))).rejects.toBeTruthy()
   })
 
   it('assigns teams, starts and confirms setup through dispatch', async () => {
