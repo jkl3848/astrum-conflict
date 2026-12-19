@@ -102,6 +102,15 @@ describe('online match through the emulators', () => {
     await expect(getDoc(doc(stranger.db, 'games', gameId))).rejects.toMatchObject({ code: 'permission-denied' })
   })
 
+  it('limits how many games one player can create', async () => {
+    const create = () => call(stranger, 'createGame', { name: 'Zed' })
+    for (let i = 0; i < LIMITS.createGame.player.max; i++) await create()
+    await expectError(create(), 'resource-exhausted', /Wait 60 minutes/)
+    // Other players are not affected.
+    await call(guest, 'createGame', { name: 'Bob' })
+    await expect(getDoc(doc(stranger.db, 'rateLimits', `createGame:player:${stranger.uid}`))).rejects.toBeTruthy()
+  })
+
   it('assigns teams, starts and confirms setup through dispatch', async () => {
     const lists = sampleLists()
     // Opening roll: the higher roll is Player A, so the two clients may trade seats. The rest of
@@ -194,15 +203,6 @@ describe('online match through the emulators', () => {
     await expectError(dispatch(active, { type: 'drawEpic', seat: activeSeat }, { expectedVersion: version - 1 }), 'aborted')
     const ok = await dispatch(active, { type: 'drawEpic', seat: activeSeat }, { expectedVersion: version })
     expect(ok.version).toBe(version + 1)
-  })
-
-  it('limits how many games one player can create', async () => {
-    const create = () => call(stranger, 'createGame', { name: 'Zed' })
-    for (let i = 0; i < LIMITS.createGame.player.max; i++) await create()
-    await expectError(create(), 'resource-exhausted', /Wait 60 minutes/)
-    // Other players are not affected.
-    await call(guest, 'createGame', { name: 'Bob' })
-    await expect(getDoc(doc(stranger.db, 'rateLimits', `createGame:player:${stranger.uid}`))).rejects.toBeTruthy()
   })
 
   it('removed callables are gone', async () => {
