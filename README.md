@@ -87,3 +87,7 @@ Clients load art with Storage `getBlob()` (see `apps/web/src/lib/art.ts`). Do **
 | `npm run content:check` | Validate content schemas |
 | `npm run emulators` | Firebase emulators |
 | `npm run deploy` | Build + Firebase deploy |
+
+## License
+
+The code is under the [MIT License](LICENSE). The rules, cards, characters, art, name and logo are not: see [CONTENT-LICENSE.md](CONTENT-LICENSE.md).
