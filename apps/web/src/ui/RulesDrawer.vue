@@ -35,14 +35,14 @@ watch(
           <h2 class="comic-title text-2xl">Rules</h2>
           <input
             v-model="drawer.query"
-            class="ml-auto w-40 rounded border-2 border-black bg-black/40 px-2 py-1 text-sm"
+            class="field ml-auto w-40 text-sm"
             placeholder="Search…"
           />
           <button type="button" class="comic-btn secondary !px-3 !py-1 text-sm" @click="drawer.close()">Close</button>
         </header>
         <div class="flex-1 overflow-y-auto p-4 space-y-6">
           <section v-for="s in filtered" :id="`rule-${s.id}`" :key="s.id">
-            <h3 class="comic-title text-xl text-[var(--color-teal)]">{{ s.title }}</h3>
+            <h3 class="plate">{{ s.title }}</h3>
             <div class="prose-comic mt-2 text-sm leading-relaxed" v-html="md.render(s.body)" />
           </section>
         </div>

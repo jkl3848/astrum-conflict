@@ -17,7 +17,7 @@ function time(at: number) {
 </script>
 
 <template>
-  <section class="ink-panel p-3">
+  <section class="ink-panel shrink-0 p-3">
     <button
       type="button"
       class="flex w-full items-center justify-between gap-2 text-left"
@@ -25,8 +25,8 @@ function time(at: number) {
       aria-controls="game-log-list"
       @click="open = !open"
     >
-      <h3 class="comic-title text-lg">Log</h3>
-      <span class="text-[10px] uppercase tracking-wide text-white/55">
+      <h3 class="plate">Log</h3>
+      <span class="text-[11px] uppercase text-white/75">
         {{ entries.length }} {{ entries.length === 1 ? 'entry' : 'entries' }} · {{ open ? 'Hide' : 'Show' }}
       </span>
     </button>
@@ -38,14 +38,14 @@ function time(at: number) {
           class="flex gap-2 border-l-2 pl-2 leading-snug"
           :class="i === 0 ? 'border-[var(--color-teal)] text-white' : 'border-white/15 text-white/70'"
         >
-          <time class="shrink-0 tabular-nums text-white/40" :datetime="new Date(l.at).toISOString()">{{ time(l.at) }}</time>
+          <time class="shrink-0 tabular-nums text-white/60" :datetime="new Date(l.at).toISOString()">{{ time(l.at) }}</time>
           <span>{{ l.text }}</span>
         </li>
       </ol>
       <button
         v-if="entries.length > RECENT"
         type="button"
-        class="mt-2 text-[11px] text-white/55 underline hover:text-[var(--color-teal)]"
+        class="mt-2 text-[11px] text-white/75 underline hover:text-[var(--color-teal)]"
         @click="showAll = !showAll"
       >
         {{ showAll ? 'Show recent only' : `Show all ${entries.length}` }}

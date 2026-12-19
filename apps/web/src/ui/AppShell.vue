@@ -24,21 +24,22 @@ const primaryLinks = [
 
 <template>
   <div class="flex min-h-dvh flex-col" :class="isPlay ? 'lg:h-dvh lg:overflow-hidden' : 'min-h-screen'">
-    <header class="sticky top-0 z-40 border-b-4 border-black bg-[rgba(11,11,12,0.92)] backdrop-blur">
-      <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 md:gap-4">
-        <GameLogo max-height-class="max-h-10 md:max-h-12" priority="eager" />
+    <header class="sticky top-0 z-40 border-b-[3px] border-[var(--color-paper)] bg-[var(--color-space)]">
+      <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 md:gap-4" :class="isPlay ? 'py-1' : 'py-2'">
+        <GameLogo :max-height-class="isPlay ? 'max-h-9' : 'max-h-10 md:max-h-12'" priority="eager" />
         <nav class="flex flex-wrap items-center justify-end gap-x-1 gap-y-1 text-xs sm:text-sm md:gap-x-3">
           <RouterLink
             v-for="item in primaryLinks"
             :key="item.to"
-            class="rounded px-2 py-1 hover:bg-white/10 hover:text-[var(--color-teal)]"
+            class="comic-title px-2 py-1 text-base hover:text-[var(--color-banner)] sm:text-lg"
+            active-class="text-[var(--color-banner)]"
             :to="item.to"
           >
             {{ item.label }}
           </RouterLink>
           <RouterLink
             to="/changelog"
-            class="rounded-full border-2 border-[var(--color-teal)] px-2 py-0.5 text-xs text-[var(--color-teal)] hover:bg-[var(--color-teal)]/10"
+            class="rounded-sm border-2 border-[var(--color-paper)] px-1.5 py-0.5 text-xs font-bold hover:bg-[var(--color-paper)] hover:text-black"
             title="What's new"
           >
             v{{ contentVersion.version }}
@@ -49,8 +50,8 @@ const primaryLinks = [
     <main class="flex min-h-0 flex-1 flex-col">
       <slot />
     </main>
-    <footer v-if="!isPlay" class="border-t border-[var(--color-plum)] px-4 py-4 text-center text-xs text-white/50">
-      Astrum Conflict · Print-friendly minis, now online · Art stays off GitHub
+    <footer v-if="!isPlay" class="border-t border-[var(--color-plum)] px-4 py-4 text-center text-xs text-white/70">
+      Astrum Conflict · A comic-book minis skirmish
     </footer>
   </div>
 </template>

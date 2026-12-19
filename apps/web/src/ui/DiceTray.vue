@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { chooseCandidates, gameConstants, getCharacter, type StatusId } from '@astrum/game'
 import { useGameStore } from '../stores/game'
+import DieFace from './DieFace.vue'
 
 const store = useGameStore()
 const roll = computed(() => store.game?.lastRoll ?? null)
@@ -47,9 +48,9 @@ function reroll() {
 </script>
 
 <template>
-  <div class="ink-panel p-3">
-    <h3 class="comic-title text-lg">Dice</h3>
-    <div v-if="roll" class="mt-3">
+  <div class="tray p-3">
+    <h3 class="plate">Dice tray</h3>
+    <div v-if="roll" class="mt-2">
       <p class="text-sm font-bold uppercase tracking-wide text-[var(--color-banner)]">
         {{ roll.abilityName }}
         <span class="text-white">{{ roll.formula }}</span>
@@ -63,28 +64,26 @@ function reroll() {
         </span>
       </p>
       <p v-if="awaiting" class="mt-2 text-sm font-bold text-[var(--color-banner)]">Waiting for a Shield decision before rolling.</p>
-      <div class="mt-3 flex flex-wrap gap-2">
+      <div class="mt-3 flex flex-wrap gap-x-4 gap-y-3">
         <button
           v-for="(f, i) in roll.faces"
-          :key="i"
+          :key="`${i}-${f}-${roll.rerolls ?? 0}`"
           type="button"
-          class="relative flex h-14 w-14 flex-col items-center justify-center border-4 border-black bg-[var(--color-paper)] font-bold text-black"
-          :class="[
-            roll.crits.includes(i) ? 'bg-[var(--color-banner)]' : '',
-            picked.includes(i) ? 'ring-4 ring-[var(--color-teal)]' : '',
-            pending ? 'cursor-pointer' : 'cursor-default',
-          ]"
+          class="die-slot relative flex flex-col items-center gap-1"
+          :class="[picked.includes(i) ? 'picked' : '', pending ? 'cursor-pointer' : 'cursor-default']"
+          :style="{ '--i': i }"
+          :aria-pressed="pending ? picked.includes(i) : undefined"
           :title="pending ? 'Select to reroll' : undefined"
           @click="toggle(i)"
         >
-          <span class="text-xl leading-none">{{ f }}</span>
-          <span v-if="modifier" class="text-[10px] font-bold leading-none text-black/70">
-            {{ modifier > 0 ? '+' : '' }}{{ modifier }} → {{ roll.modified[i] }}
+          <DieFace :value="f" :gold="roll.crits.includes(i)" />
+          <span class="text-xs font-bold tabular-nums">
+            {{ f }}<template v-if="modifier"> {{ modifier > 0 ? '+' : '−' }} {{ Math.abs(modifier) }} = {{ roll.modified[i] }}</template>
           </span>
           <span
             v-if="roll.crits.includes(i)"
-            class="absolute -right-2 -top-2 comic-title text-[10px] text-[var(--color-villain-red)]"
-          >POW</span>
+            class="comic-title absolute -right-3 -top-3 rotate-12 text-base text-[var(--color-banner)]"
+          >Pow!</span>
         </button>
       </div>
       <ul v-if="multi && !awaiting" class="mt-2 space-y-0.5 text-sm" data-testid="roll-targets">
@@ -136,10 +135,37 @@ function reroll() {
           @click="store.applyRoll(null, st)"
         >Heal · remove 1 {{ st }}</button>
       </div>
-      <p v-if="pending" class="mt-1 text-[11px] text-white/50">
+      <p v-if="pending" class="mt-2 text-[11px] text-white/75">
         Click dice to pick rerolls. Moving or ending the activation applies the result.
       </p>
     </div>
-    <p v-else class="mt-2 text-xs text-white/50">Click an ability, then a target, to roll its dice.</p>
+    <p v-else class="mt-2 text-xs text-white/75">Click an ability, then a target, to roll its dice.</p>
   </div>
 </template>
+
+<style scoped>
+/* A felt-lined tray with a wooden rim. */
+.tray {
+  flex-shrink: 0;
+  border: 9px solid #5d3d33;
+  border-color: #6e4a3d #523429 #472c23 #634236;
+  border-radius: 10px;
+  outline: 3px solid var(--color-ink);
+  background: radial-gradient(circle, rgb(255 255 255 / 0.05) 1px, transparent 1.4px) 0 0 / 4px 4px, #4a2440;
+  box-shadow: inset 3px 5px 12px rgb(0 0 0 / 0.65), 5px 7px 0 2px rgb(0 0 0 / 0.5);
+}
+.die-slot {
+  animation: tumble 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+  animation-delay: calc(var(--i) * 45ms);
+}
+.picked :deep(.die) {
+  outline: 4px solid var(--color-teal);
+  transform: translateY(-4px);
+}
+@keyframes tumble {
+  from { transform: translate(-50px, -26px) rotate(-200deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .die-slot { animation: none; }
+}
+</style>

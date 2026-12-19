@@ -19,7 +19,7 @@ const filtered = computed(() => {
     <aside class="ink-panel h-fit p-3 sticky top-20">
       <input
         v-model="query"
-        class="mb-3 w-full rounded border-2 border-black bg-black/40 px-2 py-1 text-sm"
+        class="field mb-3 w-full text-sm"
         placeholder="Search rules…"
       />
       <nav class="flex flex-col gap-1 text-sm">
@@ -37,7 +37,7 @@ const filtered = computed(() => {
         <p class="mt-2 text-white/70">Official Astrum Conflict rules — searchable, always up to date with the content version.</p>
       </header>
       <section v-for="s in filtered" :id="s.id" :key="s.id" class="ink-panel p-5">
-        <h2 class="comic-title text-2xl text-[var(--color-teal)]">{{ s.title }}</h2>
+        <h2 class="plate !text-xl">{{ s.title }}</h2>
         <div class="prose-comic mt-3 text-sm leading-relaxed" v-html="md.render(s.body)" />
       </section>
     </div>

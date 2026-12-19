@@ -6,7 +6,12 @@ import { diceFormula } from '../board/layout'
 import RulesText from './RulesText.vue'
 import { closeKeywordTips } from '../lib/keywordTips'
 import TargetPicker from './TargetPicker.vue'
-import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, formatRange, gameConstants, maxX, resolveX } from '@astrum/game'
+import CharacterArt from './CharacterArt.vue'
+import GameIcon from './GameIcon.vue'
+import StatRail from './cards/StatRail.vue'
+import DefenseShield from './cards/DefenseShield.vue'
+import AbilityStats from './cards/AbilityStats.vue'
+import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, gameConstants, maxX, resolveX } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
@@ -106,110 +111,74 @@ function useAbility(ab: Ability) {
 </script>
 
 <template>
-  <section v-if="character" class="ink-panel flex shrink-0 flex-col overflow-hidden p-3 lg:max-h-[60vh]">
-    <header class="border-b-2 border-black/40 pb-2">
-      <div class="flex items-start justify-between gap-2">
-        <div>
-          <h2 class="comic-title text-2xl">{{ character.name }}</h2>
-          <p class="text-xs uppercase tracking-wide text-white/60">
-            {{ character.faction }} · {{ character.keywords.join(' · ') }}
-          </p>
-        </div>
-        <div
-          class="flex h-10 w-10 items-center justify-center rounded-sm border-2 border-black bg-[#c5ccd4] font-bold text-black"
-          title="Defense"
-        >
-          {{ defense }}
-        </div>
-      </div>
-      <div class="mt-3 grid grid-cols-2 gap-2 text-sm">
-        <div class="rounded bg-black/30 px-2 py-1">
-          <div class="text-[10px] uppercase text-[var(--color-hp)]">HP</div>
-          <div class="flex items-center gap-2 font-bold">
-            <button type="button" @click="store.adjustStat(unit.id, 'hp', -1)">−</button>
-            {{ unit.hp }}/{{ unit.maxHp }}
-            <button type="button" @click="store.adjustStat(unit.id, 'hp', 1)">+</button>
-          </div>
-        </div>
-        <div class="rounded bg-black/30 px-2 py-1">
-          <div class="text-[10px] uppercase text-[var(--color-energy)]">Energy</div>
-          <div class="flex items-center gap-2 font-bold">
-            <button type="button" @click="store.adjustStat(unit.id, 'energy', -1)">−</button>
-            {{ unit.energy }}/{{ unit.maxEnergy + (unit.energyBonus ?? 0) }}
-            <button type="button" @click="store.adjustStat(unit.id, 'energy', 1)">+</button>
-          </div>
+  <section v-if="character" class="game-card shrink-0" :class="character.faction">
+    <div class="flex">
+      <StatRail
+        kind="hp" interactive :value="unit.hp" :max="unit.maxHp"
+        @change="store.adjustStat(unit.id, 'hp', $event)"
+      />
+      <div class="art-field relative min-h-56 min-w-0 flex-1">
+        <CharacterArt :id="character.id" class="!absolute inset-x-0 bottom-0 top-8 !h-auto" :class="unit.downed ? 'grayscale' : ''" />
+        <h2 class="name-plate absolute left-0 top-0 max-w-[80%] text-2xl">{{ character.name }}</h2>
+        <DefenseShield :value="defense" class="!absolute right-1.5 top-1.5" />
+        <div class="absolute bottom-2 left-2 flex flex-col items-start gap-1 text-xs font-bold uppercase">
+          <span v-if="unit.downed" class="stamp !bg-[var(--color-villain-red)] !text-white">Downed</span>
+          <span v-else-if="unit.id === store.activatingUnitId" class="stamp !bg-[var(--color-teal)]">Acting</span>
+          <span v-else-if="unit.activated" class="stamp">Done this round</span>
+          <span v-else class="stamp">Ready</span>
+          <span class="stamp">Free move {{ unit.freeMoveRemaining }}</span>
         </div>
       </div>
-      <p class="mt-2 text-xs text-white/70">
-        Free move {{ unit.freeMoveRemaining }} ·
-        <span v-if="unit.id === store.activatingUnitId">Acting this turn</span>
-        <span v-else-if="unit.activated">Activated</span>
-        <span v-else>Ready</span>
-        <span v-if="unit.downed" class="text-[var(--color-villain-red)]"> · DOWNED</span>
-      </p>
-    </header>
+      <StatRail
+        kind="energy" interactive :value="unit.energy" :max="unit.maxEnergy + (unit.energyBonus ?? 0)"
+        @change="store.adjustStat(unit.id, 'energy', $event)"
+      />
+    </div>
 
-    <div class="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-      <p v-if="character.passive" class="text-sm leading-snug text-white/90">
-        <span class="font-bold uppercase text-[var(--color-teal)]">Passive · </span>
-        <RulesText :text="character.passive" />
-      </p>
+    <div class="space-y-2 border-t-[3px] border-[var(--color-ink)] p-2">
+      <TargetPicker v-if="myTurn" />
+      <button
+        v-if="myTurn && finalShot"
+        type="button"
+        class="action"
+        :disabled="!canFinalShot"
+        data-testid="final-shot"
+        @click="store.startFinalShot()"
+      >
+        No One Escapes Me: free {{ finalShot.name }}
+        <span class="block font-normal normal-case">
+          {{ canFinalShot ? 'At a unit already targeted this turn. Ends the activation.' : 'Target a unit first, then take this shot to end the activation.' }}
+        </span>
+      </button>
 
-      <div>
-        <h3 class="comic-title text-sm text-[var(--color-banner)]">Abilities</h3>
-        <TargetPicker v-if="myTurn" class="mt-2" />
-        <button
-          v-if="myTurn && finalShot"
-          type="button"
-          class="mt-2 w-full border-2 border-black bg-[rgba(125,203,196,0.85)] px-2 py-1 text-left text-xs font-bold uppercase text-black disabled:opacity-60"
-          :disabled="!canFinalShot"
-          data-testid="final-shot"
-          @click="store.startFinalShot()"
-        >
-          No One Escapes Me · free {{ finalShot.name }}
-          <span class="block font-normal normal-case">
-            {{ canFinalShot ? 'At a unit already targeted this turn. Ends the activation.' : 'Target a unit first, then take this shot to end the activation.' }}
-          </span>
-        </button>
-        <template v-for="ab in (derived?.abilities ?? character.abilities)" :key="ab.id">
-        <div
-          v-if="ab.passive"
-          class="mt-2 w-full border-2 border-black/60 bg-black/30 px-2 py-2 text-left text-xs"
-        >
-          <span class="font-bold uppercase">{{ ab.name }}</span>
-          <span class="text-white/60"> · keyword reminder, not an action</span>
+      <template v-for="ab in (derived?.abilities ?? character.abilities)" :key="ab.id">
+        <div v-if="ab.passive" class="card-box px-2 py-1 text-xs">
+          <span class="font-bold uppercase">{{ ab.name }}</span> · keyword reminder, not an action
         </div>
         <button
           v-else
           type="button"
-          class="mt-2 w-full border-2 border-black px-2 py-2 text-left text-black"
-          :class="[
-            canAfford(ab) ? 'bg-[rgba(232,184,74,0.92)]' : 'bg-[rgba(232,184,74,0.45)]',
-            store.targetingAbilityId === ab.id ? 'ring-2 ring-[var(--color-teal)]' : '',
-          ]"
+          class="ability card-box block w-full text-left"
+          :class="[canAfford(ab) ? 'can' : '', store.targetingAbilityId === ab.id ? 'aiming' : '']"
           :disabled="store.game?.status !== 'playing' || unit.downed"
           @click="useAbility(ab)"
         >
-          <div class="flex flex-wrap items-center justify-between gap-1 font-bold uppercase text-sm">
-            <span>{{ ab.name }}</span>
-            <span class="text-xs">
-              {{ ab.kind }} · {{ formula(ab) }} · R{{ formatRange(ab) }}
+          <span class="banner plate !block w-full border-b-[3px] border-[var(--color-ink)] [clip-path:none]">{{ ab.name }}</span>
+          <span class="block px-2 py-1.5">
+            <AbilityStats :ability="ab" />
+            <span v-if="ab.text" class="card-text mt-1 block text-[13px]"><RulesText :text="ab.text" /></span>
+            <span class="mt-1.5 flex flex-wrap items-center gap-2">
+              <span class="go">{{ rollLabel(ab) }}</span>
+              <span v-if="usageNote(ab)" class="text-[11px] font-bold uppercase">{{ usageNote(ab) }}</span>
             </span>
-          </div>
-          <p v-if="ab.text" class="mt-1 text-xs font-normal normal-case leading-snug">
-            <RulesText :text="ab.text" />
-          </p>
-          <div class="mt-2 inline-flex items-center rounded border-2 border-black bg-black px-2 py-1 text-xs font-bold uppercase text-[var(--color-banner)]">
-            {{ rollLabel(ab) }}
-          </div>
-          <span v-if="usageNote(ab)" class="ml-2 text-[10px] font-bold uppercase">{{ usageNote(ab) }}</span>
+          </span>
         </button>
         <div
           v-if="xStatus(ab) && !ab.passive && xMax(ab) > 0"
-          class="mt-1 flex items-center gap-2 text-xs"
+          class="card-box flex items-center gap-2 px-2 py-1 text-xs"
           data-testid="x-picker"
         >
-          <span class="uppercase text-white/70">
+          <span class="font-bold uppercase">
             {{ xStatus(ab) }} to {{ ab.boostFromStatus ? 'discard (+1 each)' : 'spend' }}
           </span>
           <button
@@ -220,44 +189,110 @@ function useAbility(ab: Ability) {
           >−</button>
           <span class="w-5 text-center font-bold">{{ chosenX(ab) }}</span>
           <button type="button" class="comic-btn !px-2 !py-0" :disabled="chosenX(ab) >= xMax(ab)" @click="stepX(ab, 1)">+</button>
-          <span class="text-white/50">of {{ xMax(ab) }}</span>
+          <span>of {{ xMax(ab) }}</span>
         </div>
-        </template>
-      </div>
+      </template>
 
       <button
         v-if="myTurn"
         type="button"
-        class="w-full border-2 border-black bg-[rgba(125,203,196,0.85)] px-2 py-1 text-left text-xs font-bold uppercase text-black"
+        class="action"
         :disabled="unit.energy < gameConstants.defendEnergyCost || Boolean(unit.statuses.shield)"
         title="Defensive Action: gain 1 Shield (max 1). Ends this unit's turn."
         @click="store.defend()"
       >
-        Defend · spend {{ gameConstants.defendEnergyCost }} EN · +1 Shield, ends turn
+        <GameIcon name="shield" class="text-lg" />
+        Defend · {{ gameConstants.defendEnergyCost }} Energy · +1 Shield, ends turn
       </button>
 
       <button
         v-for="o in (myTurn ? store.claimable : [])"
         :key="o.id"
         type="button"
-        class="w-full border-2 border-black bg-[rgba(232,184,74,0.92)] px-2 py-1 text-left text-xs font-bold uppercase text-black"
+        class="action [--act:var(--color-banner)]"
         :disabled="unit.energy < gameConstants.objectiveActionCost"
         title="Objective Action: claim an objective token within Range 1. It moves with this unit and drops if it is Downed."
         @click="store.objectiveAction(o.id)"
       >
-        Claim objective at {{ o.x }},{{ o.y }} · spend {{ gameConstants.objectiveActionCost }} EN
+        <GameIcon name="check" class="text-lg" />
+        Claim objective at {{ o.x }},{{ o.y }} · {{ gameConstants.objectiveActionCost }} Energy
       </button>
 
-      <div v-if="upgrades.length">
-        <h3 class="comic-title text-sm text-[var(--color-teal)]">Upgrades</h3>
-        <article v-for="up in upgrades" :key="up.id" class="mt-2 rounded border-2 border-black/50 bg-black/25 p-2">
-          <div class="flex justify-between text-xs uppercase text-white/60">
-            <span class="font-bold text-white">{{ up.name }}</span>
-            <span>{{ up.slot }} · P-{{ up.points }}</span>
-          </div>
-          <p class="mt-1 text-xs leading-snug"><RulesText :text="up.text" /></p>
-        </article>
-      </div>
+      <p v-if="character.passive" class="card-box card-text px-2 py-1.5 text-[13px]">
+        <RulesText :text="character.passive" />
+      </p>
+
+      <article v-for="up in upgrades" :key="up.id" class="card-box">
+        <div class="flex items-center justify-between gap-2 border-b-[3px] border-[var(--color-ink)] px-2 py-0.5 text-xs font-bold uppercase">
+          <span class="text-sm">{{ up.name }}</span>
+          <span class="inline-flex items-center gap-1">P-{{ up.points }} <GameIcon :name="up.slot" class="text-base" /></span>
+        </div>
+        <p class="card-text px-2 py-1 text-[13px]"><RulesText :text="up.text" /></p>
+      </article>
     </div>
+    <footer class="card-foot text-sm">
+      <span>P: {{ character.points }}</span>
+      <span>{{ character.keywords.join(', ') }}</span>
+    </footer>
   </section>
 </template>
+
+<style scoped>
+.art-field {
+  background: radial-gradient(circle, rgb(13 11 16 / 0.13) 1.3px, transparent 1.7px) 0 0 / 7px 7px, #fffdf8;
+}
+.stamp {
+  padding: 0.05rem 0.4rem;
+  border: 2px solid var(--color-ink);
+  background: #fffdf8;
+}
+.ability {
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.ability:disabled {
+  cursor: default;
+}
+.ability:not(.can) .banner {
+  --plate: #a9a6af;
+}
+.ability.can:hover {
+  transform: translate(-1px, -2px);
+  box-shadow: 3px 4px 0 var(--color-ink);
+}
+.ability.aiming {
+  box-shadow: 0 0 0 4px var(--color-teal);
+}
+.go {
+  padding: 0.15rem 0.5rem;
+  background: var(--color-ink);
+  color: var(--color-banner);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.ability:not(.can) .go {
+  background: #57535e;
+  color: #fff;
+}
+.action {
+  display: block;
+  width: 100%;
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  border: 3px solid var(--color-ink);
+  background: var(--dots), var(--act, var(--color-teal));
+  cursor: pointer;
+}
+.action:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.action:disabled {
+  cursor: not-allowed;
+  background: #b9b6bf;
+  color: rgb(13 11 16 / 0.65);
+}
+</style>

@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "firebase-tools": "^14.0.0",
+    "sharp": "^0.35.6",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   }

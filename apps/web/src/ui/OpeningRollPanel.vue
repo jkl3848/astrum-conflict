@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { isDefaultName, rollerName, seatsDecided, type SeatId } from '@astrum/game'
 import { useGameStore } from '../stores/game'
+import DieFace from './DieFace.vue'
 
 /** Rules 02-game-setup: each player rolls a die, and the higher roll is Player A. */
 const store = useGameStore()
@@ -22,16 +23,18 @@ const result = computed(() => {
 
 <template>
   <div v-if="opening" class="ink-panel p-4" data-testid="opening-roll">
-    <h2 class="comic-title text-xl">Roll for Player A</h2>
+    <h2 class="plate">Roll for Player A</h2>
     <p class="mt-1 text-sm text-white/70">
       Each player rolls a die. The higher roll is Player A, who picks a side and places first.
     </p>
     <div class="mt-3 flex flex-wrap gap-6">
       <div v-for="seat in seats" :key="seat" class="flex items-center gap-3">
-        <span
-          class="flex h-14 w-14 items-center justify-center border-4 border-black text-2xl font-bold text-black"
-          :class="decided && seat === 'A' ? 'bg-[var(--color-banner)]' : 'bg-[var(--color-paper)]'"
-        >{{ opening.rolls[seat] ?? '–' }}</span>
+        <DieFace
+          :key="`${seat}-${opening.rolls[seat]}`"
+          :value="opening.rolls[seat]"
+          :gold="decided && seat === 'A'"
+          class="!h-16 !w-16"
+        />
         <div>
           <p class="text-sm font-bold">{{ decided ? store.game?.players[seat].name || `Player ${seat}` : nameOf(seat) }}</p>
           <button

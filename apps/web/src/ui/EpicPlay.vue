@@ -137,6 +137,6 @@ const pick = 'w-full rounded border border-black/60 px-2 py-1 text-left text-xs'
     <button type="button" class="comic-btn !py-1 !px-3 text-xs" :disabled="!ready" @click="store.confirmEpic()">
       Play {{ card.name }}
     </button>
-    <p v-if="store.epicError" class="text-xs text-[var(--color-villain-red)]">{{ store.epicError }}</p>
+    <p v-if="store.epicError" class="text-xs text-[var(--color-alert)]">{{ store.epicError }}</p>
   </div>
 </template>

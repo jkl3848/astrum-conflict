@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { BackSide } from 'three'
 import type { EntranceDir } from './layout'
+import { brickTexture } from './textures'
 
 const props = defineProps<{
   x: number
@@ -18,7 +20,7 @@ const emit = defineEmits<{ select: [] }>()
 const T = 0.1
 const H = 1.35
 const gap = 0.7
-const color = computed(() => (props.invalid ? '#c0392b' : props.selected ? '#8d7aad' : '#6d5c86'))
+const color = computed(() => (props.invalid ? '#e0442f' : props.selected ? '#7fd6cd' : '#a284bd'))
 
 const walls = computed(() => {
   const e = props.entrance ?? 'S'
@@ -73,15 +75,26 @@ const walls = computed(() => {
     :position="[x + w / 2 - 0.5, 0, y + h / 2 - 0.5]"
     @click.stop="emit('select')"
   >
-    <TresMesh
-      v-for="wall in walls"
-      :key="wall.key"
-      :position="wall.pos"
-      cast-shadow
-      receive-shadow
-    >
-      <TresBoxGeometry :args="wall.args" />
-      <TresMeshStandardMaterial :color="color" :roughness="0.65" :emissive="selected ? '#7dcbc4' : '#000'" :emissive-intensity="selected ? 0.2 : 0" />
+    <!-- floor, so squares inside read as inside -->
+    <TresMesh :position="[0, 0.008, 0]" :rotation-x="-Math.PI / 2">
+      <TresPlaneGeometry :args="[w, h]" />
+      <TresMeshBasicMaterial color="#5d3f74" :transparent="true" :opacity="0.3" :depth-write="false" />
     </TresMesh>
+    <template v-for="wall in walls" :key="wall.key">
+      <TresMesh :position="wall.pos" cast-shadow receive-shadow>
+        <TresBoxGeometry :args="wall.args" />
+        <TresMeshLambertMaterial :map="brickTexture(Math.max(wall.args[0], wall.args[2]))" :color="color" />
+      </TresMesh>
+      <!-- pale cap, like the trim on a printed building -->
+      <TresMesh :position="[wall.pos[0], H + 0.03, wall.pos[2]]">
+        <TresBoxGeometry :args="[wall.args[0] + 0.05, 0.06, wall.args[2] + 0.05]" />
+        <TresMeshLambertMaterial :color="invalid ? '#ffb3a6' : '#efe6f5'" />
+      </TresMesh>
+      <!-- ink outline -->
+      <TresMesh :position="[wall.pos[0], H / 2 + 0.03, wall.pos[2]]">
+        <TresBoxGeometry :args="[wall.args[0] + 0.12, H + 0.13, wall.args[2] + 0.12]" />
+        <TresMeshBasicMaterial color="#0d0b10" :side="BackSide" />
+      </TresMesh>
+    </template>
   </TresGroup>
 </template>
