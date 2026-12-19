@@ -6,7 +6,7 @@ import {
   type DocumentReference,
   type Transaction,
 } from 'firebase-admin/firestore'
-import { onCall, HttpsError, type CallableOptions } from 'firebase-functions/v2/https'
+import { onCall, HttpsError, type CallableOptions, type CallableRequest } from 'firebase-functions/v2/https'
 import { setGlobalOptions } from 'firebase-functions/v2'
 import { randomInt } from 'node:crypto'
 import type { PrivateSeatState, SeatId } from '@astrum/game'
@@ -18,6 +18,7 @@ import {
   requireDocId,
   requireJoinCode,
 } from './validation'
+import { callerAddress, enforceRateLimit } from './rateLimit'
 import { joinMatch, newOnlineMatch, runDispatch, type LoadedMatch, type MatchWrite } from './match'
 
 initializeApp()
@@ -46,6 +47,11 @@ const MAX_CODE_ATTEMPTS = 8
 function requireAuth(request: { auth?: { uid: string } | null }) {
   if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in required')
   return request.auth.uid
+}
+
+/** Who to count a call against. The emulator sends no X-Forwarded-For, so only the uid counts there. */
+function callerOf(request: CallableRequest, uid: string) {
+  return { uid, address: callerAddress(request.rawRequest.headers['x-forwarded-for']) }
 }
 
 function code6() {
@@ -120,6 +126,7 @@ export const createGame = onCall(callableOptions, async (request) => {
   const uid = requireAuth(request)
   const data = asObject(request.data)
   const name = optionalPlayerName(data.name, 'Host')
+  await enforceRateLimit(db, 'createGame', callerOf(request, uid))
 
   for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
     const code = code6()
@@ -156,6 +163,7 @@ export const joinGame = onCall(callableOptions, async (request) => {
   const data = asObject(request.data)
   const code = requireJoinCode(data.code)
   const name = optionalPlayerName(data.name, 'Guest')
+  await enforceRateLimit(db, 'joinGame', callerOf(request, uid))
 
   return db.runTransaction(async (tx) => {
     const ref = await findGameByCode(tx, code)

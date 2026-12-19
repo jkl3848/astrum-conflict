@@ -170,6 +170,13 @@ describe('games/{gameId}/private/{uid}', () => {
   })
 })
 
+describe('rateLimits/{key}', () => {
+  it('is invisible to clients, even for their own uid', async () => {
+    await assertFails(getDoc(doc(as(HOST), `rateLimits/createGame:player:${HOST}`)))
+    await assertFails(setDoc(doc(as(HOST), `rateLimits/createGame:player:${HOST}`), { count: 0, resetAt: 0 }))
+  })
+})
+
 describe('codes/{code}', () => {
   it('is server-only', async () => {
     await assertFails(getDoc(doc(as(HOST), 'codes/GHJKLM')))
