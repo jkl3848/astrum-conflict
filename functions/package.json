@@ -7,7 +7,7 @@
     "node": "22"
   },
   "scripts": {
-    "build": "tsc --noEmit && node build.mjs",
+    "build": "npm --prefix ../packages/game run build && tsc --noEmit && node build.mjs",
     "serve": "npm run build && firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
