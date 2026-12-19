@@ -127,7 +127,39 @@ export type UpgradeEffect =
   | { type: 'grantAbility'; ability: Ability }
   | { type: 'modifyAbility'; abilityId: string; dice?: number; energy?: number; modifier?: number; range?: RangeSpec }
   | { type: 'keyword'; keyword: string }
+  /** "+N Shield" while a condition holds: a standing Defense bonus, not a Shield token. */
+  | { type: 'defenseBonus'; amount: number; when: DefenseBonusWhen; range?: number }
+  /** Gain a Shield token when an ally is Downed, or on reaching `hp` HP or less. */
+  | ({ type: 'gainShield'; when: 'ally-downed' | 'low-hp'; hp?: number } & UpgradeLimits)
+  /** At the start of the Action Phase, enemies in range gain a status (Frozen Aura). */
+  | { type: 'statusAura'; range: number; status: StatusId; count: number }
+  /** Tokens of this status may pay for movement instead of Energy (Fire Boost). */
+  | { type: 'moveWithStatus'; status: StatusId }
+  /** Extra effects of the unit's attacks (only of `kind`, if given). */
+  | { type: 'strike'; kind?: 'melee' | 'ranged'; onHit?: StatusGain; onCrit?: StatusGain; critDamage?: number }
+  /** After an attack roll, the attacker may change 1 die: +1, a free reroll, or a 6. */
+  | ({ type: 'dieControl'; mode: DieControlMode; energy?: number } & UpgradeLimits)
+  /** After being attacked, the defender may make the attacker reroll 1 die (Quick Step). */
+  | ({ type: 'forceReroll' } & UpgradeLimits)
+  /** After taking damage, the unit may move (Quick Escape). */
+  | ({ type: 'damagedMove'; spaces: number } & UpgradeLimits)
+  /** At the end of its activation, the unit may move (Charge, Reposition). */
+  | { type: 'endMove'; spaces: number; ifNotAttacked?: boolean }
+  /** May take 1 damage so an attacked ally in range takes 1 less (Guardian). */
+  | { type: 'guard'; range: number }
+  /** May raise an ally that was just Downed (Not On My Watch). */
+  | ({ type: 'raiseAlly'; hp: number } & UpgradeLimits)
+  /** Attacks an enemy whose attack damaged an ally in range (Overwatch). */
+  | { type: 'overwatch'; range: number; dice: number; modifier: number }
   | { type: 'text' }
+
+export type DefenseBonusWhen = 'near-objective' | 'per-downed-ally' | 'has-bleed' | 'ranged-attack'
+export type DieControlMode = 'boost' | 'reroll' | 'six'
+/** Exhaust (once per round) and Usage:X (X times per game), tracked by upgrade id. */
+export interface UpgradeLimits {
+  exhaust?: boolean
+  usage?: number
+}
 
 export interface Upgrade {
   id: string
@@ -282,6 +314,8 @@ export interface UnitState {
   moveBonus?: number
   /** Ability the unit may use for 0 Energy to end its activation (No One Escapes Me). */
   finalShot?: string
+  /** Round the unit last attacked in (Charge). */
+  attackedRound?: number
   /** Round the unit was last Downed in. */
   downedRound?: number
   /**

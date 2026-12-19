@@ -1,7 +1,7 @@
-import type { Faction, StatusId, TeamList } from '../types.js'
+import type { DieControlMode, Faction, StatusId, TeamList } from '../types.js'
 import type { EntranceDir, SeatId } from './board.js'
 import type { EpicChoices } from './epics.js'
-import type { DiceRollView, MatchEndReason, MatchWinner, PlayMode } from './state.js'
+import type { DiceRollView, MatchEndReason, MatchWinner, PlayMode, ReactionKind } from './state.js'
 
 /** Every state transition the match supports. All payloads are JSON-serializable. */
 export type MatchAction =
@@ -36,7 +36,8 @@ export type MatchAction =
    */
   | { type: 'placeObjective'; x?: number | null; y?: number | null; unitId?: string | null }
   // Play
-  | { type: 'moveUnit'; unitId: string; x: number; y: number }
+  /** `useTokens`: Fire Boost pays with Heat before Energy (otherwise only for what Energy cannot cover). */
+  | { type: 'moveUnit'; unitId: string; x: number; y: number; useTokens?: boolean | null }
   /**
    * Attack and heal abilities that roll dice need `targetUnitId` (range, Line of Sight and
    * Stealth are checked). Abilities with no dice, or `special` abilities, ignore it.
@@ -61,6 +62,20 @@ export type MatchAction =
     }
   /** Reroll dice of the pending roll by index, paying rerollEnergyCost per die. */
   | { type: 'rerollDice'; indices: number[] }
+  /** Use an upgrade on 1 die of the pending attack roll: Damage Boost, Scope or Syun-Te. */
+  | { type: 'changeDie'; mode: DieControlMode; index: number }
+  /**
+   * Answer the oldest waiting reaction (Quick Step, Guardian, Not On My Watch, Quick Escape,
+   * Charge, Reposition). Using one needs `index` (the die) or `square` (the move).
+   */
+  | {
+      type: 'react'
+      unitId: string
+      kind: ReactionKind
+      use: boolean
+      index?: number | null
+      square?: { x: number; y: number } | null
+    }
   /**
    * Apply the pending roll's damage/healing. `chosenUnitId` picks the target of a `choose`
    * effect (Timber!: who gains Stunned) when more than one target was hit.

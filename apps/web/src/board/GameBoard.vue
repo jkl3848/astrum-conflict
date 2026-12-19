@@ -8,6 +8,7 @@ import BoardControls from './BoardControls.vue'
 import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
 import ShieldPrompt from '../ui/ShieldPrompt.vue'
+import ReactionPrompt from '../ui/ReactionPrompt.vue'
 import ActionToasts from '../ui/ActionToasts.vue'
 import ObjectiveToken from './ObjectiveToken.vue'
 import TerrainBlock from './TerrainBlock.vue'
@@ -58,6 +59,10 @@ const hint = computed(() => {
   }
   if (g.status !== 'playing') return `${MAP_SIZE}×${MAP_SIZE}`
   if (g.lastRoll?.awaitingShield) return 'An attacked unit has a Shield · Its player decides whether to spend it before the dice are rolled'
+  if (store.reaction) {
+    if (!store.canReact) return 'Waiting for the other player to decide about an upgrade'
+    return store.reaction.kind === 'move' ? 'Click a green square to move, or skip it' : 'Decide whether to use the upgrade'
+  }
   if (store.epicDraft) {
     return store.epicOptions?.square?.keys.length
       ? 'Playing an Epic Card · Click a highlighted square, or play it without one'
@@ -125,6 +130,10 @@ function onCell(x: number, y: number) {
     return
   }
   if (g.status !== 'playing') return
+  if (store.reaction) {
+    store.moveSelectedTo(x, y)
+    return
+  }
   if (store.chooseEpicSquare(x, y)) return
   if (store.targetingAbility && store.targetSquare(x, y)) return
   // A unit's square works like its figure, unless the selected unit can move there.
@@ -244,6 +253,7 @@ const deckCount = (seat: 'A' | 'B') => store.game?.epics?.[seat]?.deck.length ??
       />
     </TresCanvas>
     <ShieldPrompt />
+    <ReactionPrompt />
     <ActionToasts />
     <p class="pointer-events-none absolute bottom-2 left-3 right-3 rounded bg-black/70 px-2 py-1 text-[11px] uppercase tracking-wide text-white/90">
       {{ hint }}

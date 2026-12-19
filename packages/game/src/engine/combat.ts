@@ -3,13 +3,15 @@ import type { DiceRollResult, GameConstants } from '../types.js'
 export function resolveAttackDice(opts: {
   faces: number[]
   modifier?: number
+  /** Extra modifier per die, by index (Damage Boost). */
+  bonus?: number[]
   defense: number
   armor?: number
   ignoreArmor?: boolean
 }): DiceRollResult {
   const modifier = opts.modifier ?? 0
   const armor = opts.ignoreArmor ? 0 : opts.armor ?? 0
-  const modified = opts.faces.map((f) => f + modifier)
+  const modified = opts.faces.map((f, i) => f + modifier + (opts.bonus?.[i] ?? 0))
   const crits: number[] = []
   let hits = 0
   opts.faces.forEach((face, i) => {

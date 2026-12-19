@@ -82,6 +82,10 @@ export const characterSchema = z.object({
   draftable: z.boolean().optional(),
 })
 
+const upgradeStatus = z.enum(['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed'])
+const upgradeGain = z.object({ status: upgradeStatus, count: z.number().int().min(1) })
+const upgradeLimits = { exhaust: z.boolean().optional(), usage: z.number().int().min(1).optional() }
+
 export const upgradeEffectSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('stat'),
@@ -103,6 +107,44 @@ export const upgradeEffectSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('keyword'),
     keyword: z.string(),
+  }),
+  z.object({
+    type: z.literal('defenseBonus'),
+    amount: z.number().int(),
+    when: z.enum(['near-objective', 'per-downed-ally', 'has-bleed', 'ranged-attack']),
+    range: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    type: z.literal('gainShield'),
+    when: z.enum(['ally-downed', 'low-hp']),
+    hp: z.number().int().min(1).optional(),
+    ...upgradeLimits,
+  }),
+  z.object({ type: z.literal('statusAura'), range: z.number().int().min(0), ...upgradeGain.shape }),
+  z.object({ type: z.literal('moveWithStatus'), status: upgradeStatus }),
+  z.object({
+    type: z.literal('strike'),
+    kind: z.enum(['melee', 'ranged']).optional(),
+    onHit: upgradeGain.optional(),
+    onCrit: upgradeGain.optional(),
+    critDamage: z.number().int().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal('dieControl'),
+    mode: z.enum(['boost', 'reroll', 'six']),
+    energy: z.number().int().min(0).optional(),
+    ...upgradeLimits,
+  }),
+  z.object({ type: z.literal('forceReroll'), ...upgradeLimits }),
+  z.object({ type: z.literal('damagedMove'), spaces: z.number().int().min(1), ...upgradeLimits }),
+  z.object({ type: z.literal('endMove'), spaces: z.number().int().min(1), ifNotAttacked: z.boolean().optional() }),
+  z.object({ type: z.literal('guard'), range: z.number().int().min(0) }),
+  z.object({ type: z.literal('raiseAlly'), hp: z.number().int().min(1), ...upgradeLimits }),
+  z.object({
+    type: z.literal('overwatch'),
+    range: z.number().int().min(0),
+    dice: z.number().int().min(1),
+    modifier: z.number().int(),
   }),
   z.object({
     type: z.literal('text'),

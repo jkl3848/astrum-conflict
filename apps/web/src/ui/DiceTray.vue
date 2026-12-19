@@ -9,7 +9,11 @@ const roll = computed(() => store.game?.lastRoll ?? null)
 const modifier = computed(() => roll.value?.modifier ?? 0)
 /** The dice are not thrown until the defender answers about a Shield (see ShieldPrompt). */
 const awaiting = computed(() => Boolean(roll.value?.awaitingShield))
-const pending = computed(() => Boolean(roll.value?.pending) && !awaiting.value)
+/** The attacker is done and a defender is deciding about an upgrade (see ReactionPrompt). */
+const reacting = computed(() => Boolean(roll.value?.pending && store.reaction))
+const pending = computed(() => Boolean(roll.value?.pending) && !awaiting.value && !reacting.value)
+/** Dice can be changed until the attacker applies the roll. */
+const open = computed(() => pending.value && !roll.value?.locked)
 const target = computed(() => store.game?.units.find((u) => u.id === roll.value?.targetUnitId) ?? null)
 const targetName = computed(() => (target.value ? getCharacter(target.value.characterId)?.name ?? '' : ''))
 const roller = computed(() => store.game?.units.find((u) => u.id === roll.value?.unitId) ?? null)
@@ -34,13 +38,15 @@ const picked = ref<number[]>([])
 watch(roll, () => (picked.value = []), { deep: true })
 const rerollCost = computed(() => picked.value.length * gameConstants.rerollEnergyCost)
 const canReroll = computed(
-  () => pending.value && picked.value.length > 0 && (roller.value?.energy ?? 0) >= rerollCost.value,
+  () => open.value && picked.value.length > 0 && (roller.value?.energy ?? 0) >= rerollCost.value,
 )
 
 function toggle(i: number) {
-  if (!pending.value) return
+  if (!open.value) return
   picked.value = picked.value.includes(i) ? picked.value.filter((x) => x !== i) : [...picked.value, i]
 }
+
+const CHANGE = { boost: '+1 to a die', reroll: 'free reroll', six: 'turn a die to 6' } as const
 
 function reroll() {
   store.rerollDice(picked.value)
@@ -70,15 +76,15 @@ function reroll() {
           :key="`${i}-${f}-${roll.rerolls ?? 0}`"
           type="button"
           class="die-slot relative flex flex-col items-center gap-1"
-          :class="[picked.includes(i) ? 'picked' : '', pending ? 'cursor-pointer' : 'cursor-default']"
+          :class="[picked.includes(i) ? 'picked' : '', open ? 'cursor-pointer' : 'cursor-default']"
           :style="{ '--i': i }"
-          :aria-pressed="pending ? picked.includes(i) : undefined"
-          :title="pending ? 'Select to reroll' : undefined"
+          :aria-pressed="open ? picked.includes(i) : undefined"
+          :title="open ? 'Select to change' : undefined"
           @click="toggle(i)"
         >
           <DieFace :value="f" :gold="roll.crits.includes(i)" />
           <span class="text-xs font-bold tabular-nums">
-            {{ f }}<template v-if="modifier"> {{ modifier > 0 ? '+' : '−' }} {{ Math.abs(modifier) }} = {{ roll.modified[i] }}</template>
+            {{ f }}<template v-if="roll.modified[i] !== f"> {{ roll.modified[i] > f ? '+' : '−' }} {{ Math.abs(roll.modified[i] - f) }} = {{ roll.modified[i] }}</template>
           </span>
           <span
             v-if="roll.crits.includes(i)"
@@ -92,26 +98,38 @@ function reroll() {
           {{ t.hits }} hit{{ t.hits === 1 ? '' : 's' }} vs Def {{ t.defense }}<template v-if="t.armor"> · Armor {{ t.armor }}</template>
           → <span class="font-bold">{{ t.damage }} damage</span>
         </li>
-        <li class="text-white/60">{{ pending ? 'Not applied yet' : 'Applied' }}</li>
+        <li class="text-white/60">{{ roll.pending ? 'Not applied yet' : 'Applied' }}</li>
       </ul>
       <p v-if="target && !multi && !awaiting" class="mt-2 text-sm font-bold">
         <template v-if="roll.kind === 'heal'">Heals {{ roll.damage }}</template>
         <template v-else>{{ roll.hits }} hit{{ roll.hits === 1 ? '' : 's' }} → {{ roll.damage }} damage</template>
-        <span class="font-normal text-white/60">{{ pending ? ' (not applied yet)' : ' (applied)' }}</span>
+        <span class="font-normal text-white/60">{{ roll.pending ? ' (not applied yet)' : ' (applied)' }}</span>
       </p>
       <p v-if="roll.energySpent || (roll.kind === 'heal' && !target)" class="mt-1 text-sm text-white/80">
         <span v-if="roll.kind === 'heal' && !target">Heal successes: {{ roll.hits }}</span>
         <span v-if="roll.energySpent">{{ roll.kind === 'heal' && !target ? ' · ' : '' }}−{{ roll.energySpent }} EN</span>
         <span v-if="roll.rerolls" class="text-white/60"> · {{ roll.rerolls }} rerolled</span>
       </p>
+      <p v-if="reacting" class="mt-2 text-sm font-bold text-[var(--color-banner)]">Waiting for an upgrade decision before applying.</p>
       <div v-if="pending" class="mt-2 flex flex-wrap gap-2">
         <button
+          v-if="open"
           type="button"
           class="comic-btn secondary !py-1 !px-3 text-sm"
           :disabled="!canReroll"
           :title="`Reroll selected dice for ${gameConstants.rerollEnergyCost} EN each`"
           @click="reroll"
         >Reroll {{ picked.length || '' }} ({{ rerollCost }} EN)</button>
+        <button
+          v-for="c in store.dieControls"
+          :key="c.id"
+          type="button"
+          class="comic-btn secondary !py-1 !px-3 text-sm"
+          :disabled="picked.length !== 1"
+          title="Select exactly 1 die first"
+          :data-testid="`die-${c.mode}`"
+          @click="store.changeDie(c.mode, picked[0])"
+        >{{ c.name }}: {{ CHANGE[c.mode] }}<template v-if="c.effect.energy"> ({{ c.effect.energy }} EN)</template></button>
         <button
           v-if="choices.length <= 1"
           type="button"
@@ -135,8 +153,8 @@ function reroll() {
           @click="store.applyRoll(null, st)"
         >Heal · remove 1 {{ st }}</button>
       </div>
-      <p v-if="pending" class="mt-2 text-[11px] text-white/75">
-        Click dice to pick rerolls. Moving or ending the activation applies the result.
+      <p v-if="open" class="mt-2 text-[11px] text-white/75">
+        Click dice to pick them. Moving or ending the activation applies the result.
       </p>
     </div>
     <p v-else class="mt-2 text-xs text-white/75">Click an ability, then a target, to roll its dice.</p>

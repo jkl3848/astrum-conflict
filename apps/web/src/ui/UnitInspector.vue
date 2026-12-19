@@ -11,7 +11,7 @@ import GameIcon from './GameIcon.vue'
 import StatRail from './cards/StatRail.vue'
 import DefenseShield from './cards/DefenseShield.vue'
 import AbilityStats from './cards/AbilityStats.vue'
-import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, gameConstants, maxX, resolveX } from '@astrum/game'
+import { abilityNeedsTarget, abilitySpentReason, effectiveDefense, gameConstants, maxX, resolveX, upgradeRules } from '@astrum/game'
 
 const props = defineProps<{
   unit: UnitState
@@ -56,6 +56,9 @@ function stepX(ab: Ability, delta: number) {
 
 // Don't leave a keyword tooltip floating over a different unit's card.
 watch(() => props.unit.id, closeKeywordTips)
+
+/** Fire Boost: the status this unit can pay for movement with. */
+const moveStatus = computed(() => upgradeRules(props.unit, 'moveWithStatus')[0] ?? null)
 
 function formula(ab: Ability) {
   return diceFormula(ab.dice, ab.modifier ?? 0)
@@ -204,6 +207,11 @@ function useAbility(ab: Ability) {
         <GameIcon name="shield" class="text-lg" />
         Defend · {{ gameConstants.defendEnergyCost }} Energy · +1 Shield, ends turn
       </button>
+
+      <label v-if="myTurn && moveStatus" class="card-box flex cursor-pointer items-center gap-2 px-2 py-1 text-xs font-bold uppercase">
+        <input v-model="store.moveWithTokens" type="checkbox" data-testid="move-with-tokens" />
+        {{ moveStatus.name }}: move with {{ moveStatus.effect.status }} before Energy ({{ unit.statuses[moveStatus.effect.status] ?? 0 }})
+      </label>
 
       <button
         v-for="o in (myTurn ? store.claimable : [])"

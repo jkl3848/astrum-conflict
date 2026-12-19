@@ -454,7 +454,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           <div v-else class="ink-panel shrink-0 p-4 text-sm text-white/70">
             {{ store.setupStep === 'buildings' ? 'Take turns placing buildings. Player B chooses the scenario.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : store.setupStep === 'deploy' ? 'Select one of your units to deploy it.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
           </div>
-          <div v-if="store.selectedUnit && store.game.status === 'playing' && !store.game.epicMoves" class="sticky bottom-1 z-10 shrink-0 px-1">
+          <div v-if="store.selectedUnit && store.game.status === 'playing' && !store.game.epicMoves && !store.reaction" class="sticky bottom-1 z-10 shrink-0 px-1">
             <button type="button" class="comic-btn w-full !py-2 text-lg" @click="store.endActivation()">End Activation</button>
           </div>
           <EpicHand v-if="store.game.status === 'playing'" seat="A" />
