@@ -100,6 +100,11 @@ export type MatchAction =
   /** Skip whatever Epic movement is left. */
   | { type: 'finishEpicMoves' }
   | { type: 'drawEpic'; seat: SeatId }
+  // Leaving early
+  /** `seat` gives up, any time after the lobby; the other player wins whatever the score. */
+  | { type: 'concede'; seat: SeatId }
+  /** `seat` takes the win because the other player has kept the match waiting for ABANDON_MS (online only). */
+  | { type: 'claimWin'; seat: SeatId }
   // Manual trackers (no turn restrictions)
   | { type: 'adjustStat'; unitId: string; stat: 'hp' | 'energy'; delta: number }
   | { type: 'toggleStatus'; unitId: string; status: StatusId }

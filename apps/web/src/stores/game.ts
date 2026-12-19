@@ -19,6 +19,7 @@ import {
   canSeeEpicHand as canSeeEpicHandSel,
   canStart as canStartSel,
   claimableObjectives,
+  claimWinAt,
   dropSquareOk,
   objectivePlacement,
   terrainPlacementError,
@@ -399,6 +400,10 @@ export const useGameStore = defineStore('game', () => {
             // Mirror the local reactions for transitions the other player triggered.
             if (snap.state.status === 'setup') reactToEvent({ type: 'matchStarted' }, game.value!)
             if (snap.state.status === 'playing') reactToEvent({ type: 'setupConfirmed' }, game.value!)
+            if (snap.state.status === 'finished') {
+              cancelTargeting()
+              cancelEpic()
+            }
           } else if (snap.state.status === 'playing' && prevSeat && prevSeat !== snap.state.activeSeat) {
             const nextSeat = snap.state.activeSeat
             reactToEvent({ type: 'activationEnded', unitId: '', nextSeat, newRound: false }, game.value!)
@@ -528,6 +533,19 @@ export const useGameStore = defineStore('game', () => {
 
   function canStart() {
     return Boolean(game.value && canStartSel(game.value))
+  }
+
+  // --- leaving early ---------------------------------------------------------------
+
+  /** When this device's player may claim the win from an opponent who has gone quiet, or null. */
+  const winClaimAt = computed(() => (game.value && mySeat.value ? claimWinAt(game.value, mySeat.value) : null))
+
+  function concede(seat: SeatId) {
+    dispatch({ type: 'concede', seat })
+  }
+
+  function claimWin() {
+    if (mySeat.value) dispatch({ type: 'claimWin', seat: mySeat.value })
   }
 
   // --- room lifecycle ----------------------------------------------------------
@@ -1009,6 +1027,9 @@ export const useGameStore = defineStore('game', () => {
     createOnline,
     joinOnline,
     leaveOnline,
+    winClaimAt,
+    concede,
+    claimWin,
     online,
     onlineAvailable,
     onlineState,

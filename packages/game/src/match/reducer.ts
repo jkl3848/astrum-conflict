@@ -41,6 +41,7 @@ import {
   canActWith,
   canPlayEpicNow,
   canStart,
+  claimWinAt,
   chooseCandidates,
   consumeError,
   corruptedCount,
@@ -140,6 +141,7 @@ export function applyAction(state: MatchState, action: MatchAction, ctx: MatchCo
   }
   const error = handle(tx, action) ?? settle(tx)
   if (typeof error === 'string') return { ok: false, error, state: tx.s, events: tx.events }
+  if (tx.s.status !== 'lobby') tx.s.lastActionAt = ctx.now()
   return { ok: true, state: tx.s, events: tx.events }
 }
 
@@ -193,6 +195,11 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if (SETUP_ACTIONS.includes(t) && state.status !== 'setup') return 'Not in setup.'
   if ((TURN_ACTIONS.includes(t) || TRACKER_ACTIONS.includes(t)) && state.status !== 'playing') {
     return 'The match is not in play.'
+  }
+  if (action.type === 'concede' || action.type === 'claimWin') {
+    if (state.status === 'lobby') return 'The match has not started.'
+    // Never blocked by a waiting decision: the player it waits for may be the one who left.
+    return actor !== null && action.seat !== actor ? 'You can only do that for your own seat.' : null
   }
   const reaction = currentReaction(state)
   if (action.type === 'react') {
@@ -337,6 +344,15 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return
     case 'drawEpic':
       return drawEpic(tx, action.seat)
+    case 'concede':
+      log(tx, `${playerLabel(tx.s, action.seat)} concedes.`)
+      return finish(tx, otherSeat(action.seat), 'concede')
+    case 'claimWin': {
+      const at = claimWinAt(tx.s, action.seat)
+      if (at === null) return 'The match is not waiting for the other player.'
+      if (tx.ctx.now() < at) return 'The other player still has time to move.'
+      return finish(tx, action.seat, 'abandoned')
+    }
     // The roll's targets must not change while a Shield decision is open.
     case 'adjustStat':
       if (tx.s.lastRoll?.awaitingShield) return AWAITING_SHIELD
@@ -2169,9 +2185,21 @@ function finish(tx: Tx, winner: MatchWinner, reason: MatchEndReason) {
   s.winner = winner
   s.endReason = reason
   s.activation = null
+  // Conceding can interrupt anything, so nothing may be left waiting.
+  s.epicMoves = null
+  s.setupSeat = null
   delete s.reactions
-  if (s.lastRoll) s.lastRoll.pending = false
-  const why = reason === 'wipeout' ? 'every unit on a team is Downed' : `${gameConstants.maxRounds} rounds played`
+  delete s.followUps
+  if (s.lastRoll) {
+    s.lastRoll.pending = false
+    delete s.lastRoll.awaitingShield
+  }
+  const why = {
+    wipeout: 'every unit on a team is Downed',
+    rounds: `${gameConstants.maxRounds} rounds played`,
+    concede: `${playerLabel(s, winner === 'A' ? 'B' : 'A')} conceded`,
+    abandoned: `${playerLabel(s, winner === 'A' ? 'B' : 'A')} left the match`,
+  }[reason]
   const result = winner === 'draw' ? 'Draw' : `${playerLabel(s, winner)} wins`
   log(tx, `Game over (${why}). ${result} — ${s.scores.A} to ${s.scores.B}.`)
   tx.events.push({ type: 'matchFinished', winner, reason, scores: { ...s.scores } })

@@ -155,7 +155,10 @@ export interface PendingDrop {
 }
 
 export type MatchWinner = SeatId | 'draw'
-export type MatchEndReason = 'rounds' | 'wipeout'
+export type MatchEndReason = 'rounds' | 'wipeout' | 'concede' | 'abandoned'
+
+/** How long a player may keep an online match waiting before the other may claim the win. */
+export const ABANDON_MS = 10 * 60 * 1000
 
 export interface EpicZone {
   deck: string[]
@@ -258,6 +261,8 @@ export interface MatchState {
   /** Set when status becomes 'finished'. */
   winner: MatchWinner | null
   endReason: MatchEndReason | null
+  /** When the last action after the lobby was taken (ms since epoch), to spot abandoned matches. */
+  lastActionAt?: number
 }
 
 export function emptyEpicZone(): EpicZone {
