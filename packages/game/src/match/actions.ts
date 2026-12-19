@@ -66,7 +66,7 @@ export type MatchAction =
   | { type: 'changeDie'; mode: DieControlMode; index: number }
   /**
    * Answer the oldest waiting reaction (Quick Step, Guardian, Not On My Watch, Quick Escape,
-   * Charge, Reposition). Using one needs `index` (the die) or `square` (the move).
+   * Charge, Reposition, Starlight Defender's Stealth). Using one needs `index` (the die) or `square` (the move).
    */
   | {
       type: 'react'

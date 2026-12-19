@@ -1670,9 +1670,18 @@ const REACTION_NAMES: Record<ReactionKind, string> = {
   guard: 'taking damage for an ally',
   raise: 'raising an ally',
   move: 'a move',
+  gain: 'gaining a status',
+}
+
+/** Key a once-per-game passive's use is tracked under. */
+const RECOVERY_CHOICE = 'recovery-choice'
+
+function statusName(status: StatusId): string {
+  return allStatuses.find((d) => d.id === status)?.name ?? status
 }
 
 function reactionName(r: Reaction): string {
+  if (r.kind === 'gain') return `gaining ${statusName(r.status)}`
   return getUpgrade(r.upgradeId)?.name ?? REACTION_NAMES[r.kind]
 }
 
@@ -1704,11 +1713,14 @@ function reactionOpen(s: MatchState, r: Reaction): boolean {
     }
     case 'move':
       return grantedMoveCells(s, u, r.spaces).length > 0
+    case 'gain':
+      return (u.statuses[r.status] ?? 0) < statusCap(r.status)
   }
 }
 
 /** Exhaust / Usage of the upgrade behind a reaction. */
 function reactionLimits(r: Reaction): UpgradeLimits {
+  if (r.kind === 'gain') return { usage: 1 }
   const e = getUpgrade(r.upgradeId)?.effects.find(
     (x) => x.type === 'forceReroll' || x.type === 'damagedMove' || x.type === 'raiseAlly',
   )
@@ -1804,7 +1816,7 @@ function react(tx: Tx, action: Extract<MatchAction, { type: 'react' }>): Handler
   }
   if (!action.use) {
     rest()
-    log(tx, `${charName(u)} does not use ${name}.`)
+    log(tx, r.kind === 'gain' ? `${charName(u)} does not gain ${statusName(r.status)} yet.` : `${charName(u)} does not use ${name}.`)
     return
   }
   const roll = s.lastRoll
@@ -1852,6 +1864,11 @@ function react(tx: Tx, action: Extract<MatchAction, { type: 'react' }>): Handler
       if (s.activation?.unitId === u.id) spendActionEnergy(tx, u, 0)
       log(tx, `${charName(u)} uses ${name}: moved to ${cell.x},${cell.y}.`)
       tx.events.push({ type: 'unitMoved', unitId: u.id, x: cell.x, y: cell.y, freeUsed: cell.cost, energyUsed: 0 })
+      break
+    }
+    case 'gain': {
+      const err = changeStatus(tx, u, r.status, r.count)
+      if (err) return err
       break
     }
   }
@@ -2069,6 +2086,14 @@ function endRound(tx: Tx) {
     const gain = u.downed ? undefined : passiveEffects(u).recoveryGain
     if (gain) changeStatus(tx, u, gain.status, gain.count)
   }
+  // Starlight Defender: asked after the Remove Status Tokens step, so the token is not lost at once.
+  askReactions(
+    tx,
+    s.units.flatMap((u): Reaction[] => {
+      const choice = u.downed ? undefined : passiveEffects(u).recoveryChoice
+      return choice ? [{ kind: 'gain', unitId: u.id, upgradeId: RECOVERY_CHOICE, ...choice }] : []
+    }),
+  )
   const gained = scoreObjectives(tx)
   tx.events.push({
     type: 'recoveryResolved',

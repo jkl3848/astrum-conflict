@@ -91,8 +91,9 @@ export interface DiceRollView {
 }
 
 /**
- * An optional upgrade effect waiting for its player's answer (the `react` action). Play stops
- * until every reaction is answered, oldest first. `unitId` is the unit with the upgrade.
+ * An optional effect waiting for its player's answer (the `react` action). Play stops
+ * until every reaction is answered, oldest first. `unitId` is the unit with the effect, and
+ * `upgradeId` the upgrade it comes from (or a key of its own, for a passive).
  */
 export type Reaction = { unitId: string; upgradeId: string } & (
   | /** Quick Step: make the attacker reroll 1 die. */ { kind: 'reroll' }
@@ -104,6 +105,7 @@ export type Reaction = { unitId: string; upgradeId: string } & (
       recovered?: boolean
     }
   | /** Quick Escape, Charge, Reposition: move for free. */ { kind: 'move'; spaces: number; recovered?: boolean }
+  | /** Starlight Defender's passive: gain a status once per game. */ { kind: 'gain'; status: StatusId; count: number }
 )
 export type ReactionKind = Reaction['kind']
 

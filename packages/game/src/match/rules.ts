@@ -169,6 +169,8 @@ export interface PassiveEffects {
   recoveryEnergyAura?: { range: number; amount: number }
   /** Blaze: at the end of the Recovery Phase, gain N tokens of a status. */
   recoveryGain?: { status: StatusId; count: number }
+  /** Starlight Defender: once per game, during the Recovery Phase, may gain N tokens of a status. */
+  recoveryChoice?: { status: StatusId; count: number }
   /** Blaze: these statuses are not removed during the Remove Status Tokens step. */
   keepsStatuses: StatusId[]
   /** Wolffe: attacking a target at this range or farther ignores Armor. */
@@ -186,6 +188,8 @@ export function passiveEffects(u: Pick<UnitState, 'characterId'>): PassiveEffect
   if (m) out.recoveryEnergyAura = { range: Number(m[1]), amount: Number(m[2]) }
   m = /END OF THE RECOVERY PHASE, GAIN (\d+) (\w+?)( TOKENS?)?\./.exec(text)
   if (m && isStatus(m[2])) out.recoveryGain = { status: m[2].toLowerCase() as StatusId, count: Number(m[1]) }
+  m = /ONCE PER GAME, DURING THE RECOVERY PHASE, THIS UNIT MAY GAIN (\d+) (\w+)/.exec(text)
+  if (m && isStatus(m[2])) out.recoveryChoice = { status: m[2].toLowerCase() as StatusId, count: Number(m[1]) }
   for (const k of text.matchAll(/(\w+?)( TOKENS)? ARE NOT REMOVED DURING THE REMOVE STATUS TOKENS STEP/g)) {
     if (isStatus(k[1])) out.keepsStatuses.push(k[1].toLowerCase() as StatusId)
   }

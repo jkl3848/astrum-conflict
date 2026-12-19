@@ -29,7 +29,7 @@ export function deriveUnitStats(
   let energy = character.energy
   let defense = character.defense
   let points = character.points
-  const keywords = [...character.keywords]
+  let keywords = [...character.keywords]
   const abilities: Ability[] = character.abilities.map((a) => ({ ...a, range: { ...a.range } }))
 
   const free = freeUpgradeId(
@@ -46,6 +46,8 @@ export function deriveUnitStats(
         if (effect.stat === 'points') points += effect.delta
       } else if (effect.type === 'keyword') {
         if (!keywords.includes(effect.keyword)) keywords.push(effect.keyword)
+      } else if (effect.type === 'loseKeyword') {
+        keywords = keywords.filter((k) => k.toLowerCase() !== effect.keyword.toLowerCase())
       } else if (effect.type === 'grantAbility') {
         abilities.push({ ...effect.ability, range: { ...effect.ability.range } })
       } else if (effect.type === 'modifyAbility') {

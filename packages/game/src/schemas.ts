@@ -109,6 +109,10 @@ export const upgradeEffectSchema = z.discriminatedUnion('type', [
     keyword: z.string(),
   }),
   z.object({
+    type: z.literal('loseKeyword'),
+    keyword: z.string(),
+  }),
+  z.object({
     type: z.literal('defenseBonus'),
     amount: z.number().int(),
     when: z.enum(['near-objective', 'per-downed-ally', 'has-bleed', 'ranged-attack']),

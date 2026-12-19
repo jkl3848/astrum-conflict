@@ -240,7 +240,7 @@ function useAbility(ab: Ability) {
     </div>
     <footer class="card-foot text-sm">
       <span>P: {{ character.points }}</span>
-      <span>{{ character.keywords.join(', ') }}</span>
+      <span>{{ (derived?.keywords ?? character.keywords).join(', ') }}</span>
     </footer>
   </section>
 </template>
