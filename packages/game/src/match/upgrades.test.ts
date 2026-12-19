@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { allUpgrades } from '../content/bundle.js'
+import { allUpgrades, gameConstants, getCharacter, getUpgrade } from '../content/bundle.js'
+import { upgradeAllowed } from '../engine/listValidation.js'
+import { deriveUnitStats } from '../engine/stats.js'
 import type { StatusId, UnitState } from '../types.js'
 import type { MatchAction } from './actions.js'
 import { DEFAULT_BUILDINGS } from './board.js'
 import { applyAction, type MatchContext } from './reducer.js'
+import { unitTraits } from './rules.js'
 import { currentReaction, dieControls, effectiveDefense, findUnit, reachableFor, reactionMoveCells } from './selectors.js'
 import { sampleLists } from './setup.js'
 import { createMatchState, type MatchState } from './state.js'
+import { parseMatchAction } from './validate.js'
 
 const EAGLE = 'A-eagle-0'
 const JACK = 'A-mountain-jack-1'
@@ -447,5 +451,61 @@ describe('who answers a reaction', () => {
     }
     expect(kinds).toEqual(['reroll', 'guard', 'move'])
     expect(unit(s, WOLFFE).hp).toBe(2)
+  })
+})
+
+describe("Starlight Defender's once-per-game Stealth", () => {
+  const star = (s: MatchState) => patch(s, EAGLE, { characterId: 'starlight-defender' })
+
+  it('is offered each Recovery Phase until used, and the token lasts through the next round', () => {
+    let s = ok(lastToAct(star(playing()), EAGLE), end(EAGLE))
+    expect(s.round).toBe(2)
+    expect(currentReaction(s)).toMatchObject({ kind: 'gain', unitId: EAGLE, status: 'stealth' })
+    s = ok(s, react(s, false))
+    expect(status(s, EAGLE, 'stealth')).toBe(0)
+
+    s = ok(lastToAct(s, EAGLE), end(EAGLE))
+    s = ok(s, react(s, true))
+    expect(status(s, EAGLE, 'stealth')).toBe(1)
+    expect(s.round).toBe(3)
+
+    s = ok(lastToAct(s, EAGLE), end(EAGLE))
+    expect(status(s, EAGLE, 'stealth')).toBe(0)
+    expect(currentReaction(s)).toBeNull()
+  })
+
+  it('is not offered to a Downed unit, or once the match is over', () => {
+    const downed = ok(lastToAct(patch(star(playing()), EAGLE, { downed: true, hp: 0 }), JACK), end(JACK))
+    expect(currentReaction(downed)).toBeNull()
+    const last = ok(lastToAct({ ...star(playing()), round: gameConstants.maxRounds }, EAGLE), end(EAGLE))
+    expect(last.status).toBe('finished')
+    expect(currentReaction(last)).toBeNull()
+  })
+
+  it('online, only its own player answers', () => {
+    const s: MatchState = { ...ok(lastToAct(star(playing()), EAGLE), end(EAGLE)), playMode: 'online' }
+    const answer = react(s, true)
+    expect(parseMatchAction(answer)).toMatchObject({ ok: true })
+    expect(run(s, answer, { ...dice(1), actor: 'B' }).ok).toBe(false)
+    expect(run(s, answer, { ...dice(1), actor: 'A' }).ok).toBe(true)
+  })
+})
+
+describe('Illicit Substance', () => {
+  it('raises max HP by 1 and removes the Mortal keyword', () => {
+    const plain = { characterId: 'wolffe', upgradeIds: [] }
+    const dosed = { characterId: 'wolffe', upgradeIds: ['illicit-substance'] }
+    expect(unitTraits(plain).keywords).toContain('MORTAL')
+    expect(unitTraits(dosed).keywords).not.toContain('MORTAL')
+    const hp = (ids: string[]) => deriveUnitStats(getCharacter('wolffe')!, ids.map((id) => getUpgrade(id)!)).hp
+    expect(hp(['illicit-substance'])).toBe(hp([]) + 1)
+  })
+
+  it('rules out upgrades only Mortal units may equip', () => {
+    const wolffe = getCharacter('wolffe')!
+    const [illicit, adrenaline] = [getUpgrade('illicit-substance')!, getUpgrade('adrenaline')!]
+    expect(upgradeAllowed(wolffe, adrenaline, [adrenaline])).toBe(true)
+    expect(upgradeAllowed(wolffe, adrenaline, [adrenaline, illicit])).toBe(false)
+    expect(upgradeAllowed(wolffe, illicit, [adrenaline, illicit])).toBe(true)
   })
 })

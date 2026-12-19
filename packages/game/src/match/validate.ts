@@ -65,7 +65,7 @@ const actionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('react'),
     unitId: id,
-    kind: z.enum(['reroll', 'guard', 'raise', 'move']),
+    kind: z.enum(['reroll', 'guard', 'raise', 'move', 'gain']),
     use: z.boolean(),
     index: z.number().int().min(0).max(MAX_DICE - 1).nullish(),
     square: z.object({ x: coord, y: coord }).nullish(),

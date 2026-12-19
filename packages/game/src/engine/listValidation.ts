@@ -36,14 +36,20 @@ export function teamPoints(list: TeamList, ctx: ListValidationContext): number {
   return list.units.reduce((sum, u) => sum + unitPoints(u.characterId, u.upgradeIds, ctx), 0)
 }
 
-function upgradeAllowed(character: Character, upgrade: Upgrade): boolean {
+/**
+ * Whether `character` may equip `upgrade` next to its other `equipped` upgrades. One of those
+ * can take away a keyword the upgrade needs (Illicit Substance: no longer MORTAL).
+ */
+export function upgradeAllowed(character: Character, upgrade: Upgrade, equipped: readonly Upgrade[] = []): boolean {
   const r = upgrade.restrictions
   if (!r) return true
   const checks: boolean[] = []
   if (r.factions?.length) checks.push(r.factions.includes(character.faction))
   if (r.characters?.length) checks.push(r.characters.includes(character.id))
   if (r.keywords?.length) {
-    checks.push(r.keywords.some((k) => character.keywords.map((x) => x.toLowerCase()).includes(k.toLowerCase())))
+    const lost = equipped.flatMap((u) => u.effects.flatMap((e) => (e.type === 'loseKeyword' ? [e.keyword.toLowerCase()] : [])))
+    const has = character.keywords.map((k) => k.toLowerCase()).filter((k) => !lost.includes(k))
+    checks.push(r.keywords.some((k) => has.includes(k.toLowerCase())))
   }
   if (checks.length === 0) return true
   return checks.some(Boolean)
@@ -95,6 +101,7 @@ export function validateTeam(list: TeamList, ctx: ListValidationContext): Valida
     }
 
     const seen = new Set<string>()
+    const equipped = unit.upgradeIds.flatMap((id) => ctx.upgrades.get(id) ?? [])
     for (const uid of unit.upgradeIds) {
       if (seen.has(uid)) {
         issues.push({
@@ -109,7 +116,7 @@ export function validateTeam(list: TeamList, ctx: ListValidationContext): Valida
         issues.push({ level: 'error', message: `Unknown upgrade: ${uid}`, path: uid })
         continue
       }
-      if (!upgradeAllowed(c, u)) {
+      if (!upgradeAllowed(c, u, equipped)) {
         issues.push({
           level: 'error',
           message: `${c.name} cannot equip ${u.name}.`,

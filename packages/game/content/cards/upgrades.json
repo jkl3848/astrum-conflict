@@ -421,7 +421,8 @@
         "delta": 1
       },
       {
-        "type": "text"
+        "type": "loseKeyword",
+        "keyword": "MORTAL"
       }
     ]
   },

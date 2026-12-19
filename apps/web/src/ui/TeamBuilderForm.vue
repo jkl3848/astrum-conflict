@@ -7,6 +7,7 @@ import {
   gameConstants,
   getCharacter,
   getUpgrade,
+  upgradeAllowed,
 } from '@astrum/game'
 import { useTeamBuilderStore } from '../stores/teamBuilder'
 import CharacterCard from './cards/CharacterCard.vue'
@@ -39,17 +40,10 @@ const currentChar = computed(() =>
 const equipableUpgrades = computed(() => {
   const c = currentChar.value
   if (!c) return []
-  return allUpgrades.filter((u) => {
-    const r = u.restrictions
-    if (!r) return true
-    const checks: boolean[] = []
-    if (r.factions?.length) checks.push(r.factions.includes(c.faction))
-    if (r.characters?.length) checks.push(r.characters.includes(c.id))
-    if (r.keywords?.length) {
-      checks.push(r.keywords.some((k) => c.keywords.map((x) => x.toLowerCase()).includes(k.toLowerCase())))
-    }
-    return checks.length === 0 || checks.some(Boolean)
-  })
+  const ids = currentUnit.value!.upgradeIds
+  const equipped = ids.flatMap((id) => getUpgrade(id) ?? [])
+  // Keep equipped upgrades listed even if another one now rules them out, so they can be removed.
+  return allUpgrades.filter((u) => ids.includes(u.id) || upgradeAllowed(c, u, equipped))
 })
 
 function toggleUpgrade(id: string) {

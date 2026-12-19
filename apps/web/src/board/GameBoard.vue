@@ -61,7 +61,7 @@ const hint = computed(() => {
   if (g.lastRoll?.awaitingShield) return 'An attacked unit has a Shield · Its player decides whether to spend it before the dice are rolled'
   if (store.reaction) {
     if (!store.canReact) return 'Waiting for the other player to decide about an upgrade'
-    return store.reaction.kind === 'move' ? 'Click a green square to move, or skip it' : 'Decide whether to use the upgrade'
+    return store.reaction.kind === 'move' ? 'Click a green square to move, or skip it' : 'Decide whether to use the effect'
   }
   if (store.epicDraft) {
     return store.epicOptions?.square?.keys.length

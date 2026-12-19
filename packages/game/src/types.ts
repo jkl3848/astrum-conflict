@@ -127,6 +127,8 @@ export type UpgradeEffect =
   | { type: 'grantAbility'; ability: Ability }
   | { type: 'modifyAbility'; abilityId: string; dice?: number; energy?: number; modifier?: number; range?: RangeSpec }
   | { type: 'keyword'; keyword: string }
+  /** The unit no longer has this keyword (Illicit Substance). */
+  | { type: 'loseKeyword'; keyword: string }
   /** "+N Shield" while a condition holds: a standing Defense bonus, not a Shield token. */
   | { type: 'defenseBonus'; amount: number; when: DefenseBonusWhen; range?: number }
   /** Gain a Shield token when an ally is Downed, or on reaching `hp` HP or less. */
