@@ -11,7 +11,7 @@ import {
   reachCellsFor,
   reachableFor,
 } from './selectors.js'
-import { placementError, DEFAULT_BUILDINGS } from './board.js'
+import { placementError, suggestBuilding, DEFAULT_BUILDINGS, type BoardBuilding } from './board.js'
 import { sampleLists } from './setup.js'
 import { freeMovementFor } from './rules.js'
 import { createMatchState, type MatchState } from './state.js'
@@ -62,8 +62,27 @@ function ok(state: MatchState, action: MatchAction, ctx?: MatchContext): MatchSt
   return res.state
 }
 
-function lobby(): MatchState {
+function newLobby(): MatchState {
   return createMatchState({ code: 'TEST01', hostName: 'Alice', now: 0 })
+}
+
+const face = (n: number) => makeCtx({ rng: () => (n - 0.5) / 6 })
+
+/** Both players roll for Player A. */
+function rollFor(s: MatchState, a: number, b: number): MatchState {
+  s = ok(s, { type: 'rollOpening', seat: 'A' }, face(a))
+  return ok(s, { type: 'rollOpening', seat: 'B' }, face(b))
+}
+
+/** A lobby whose opening roll left the host as Player A. */
+function lobby(): MatchState {
+  return rollFor(newLobby(), 6, 1)
+}
+
+/** Place the standard buildings, alternating players. */
+function placeBuildings(s: MatchState): MatchState {
+  for (const b of DEFAULT_BUILDINGS) s = ok(s, { type: 'placeBuilding', x: b.x, y: b.y, entrance: b.entrance })
+  return s
 }
 
 function inSetup(): MatchState {
@@ -87,9 +106,9 @@ function deployDefaults(s: MatchState, ctx?: MatchContext): MatchState {
   return ok(s, { type: 'finishDeploy', seat: 'B' }, ctx)
 }
 
-/** Lock buildings and skip the terrain step (both players place none). */
+/** Place the buildings and skip the terrain step (both players place none). */
 function lockedNoTerrain(s: MatchState = inSetup()): MatchState {
-  s = ok(s, { type: 'confirmSetup' })
+  s = placeBuildings(s)
   s = ok(s, { type: 'finishTerrain' })
   return ok(s, { type: 'finishTerrain' })
 }
@@ -145,7 +164,8 @@ describe('lobby', () => {
   })
 
   it('switching to online clears seat B; switching back restores a local seat B', () => {
-    let s = ok(lobby(), { type: 'assignTeam', seat: 'B', list: sampleLists().B })
+    let s = ok(lobby(), { type: 'assignTeam', seat: 'A', list: sampleLists().A })
+    s = ok(s, { type: 'assignTeam', seat: 'B', list: sampleLists().B })
     s = ok(s, { type: 'setPlayMode', playMode: 'online' })
     expect(s.players.B).toMatchObject({ uid: null, name: '', ready: false })
     expect(s.lists.B).toBeNull()
@@ -189,40 +209,121 @@ describe('lobby', () => {
     expect(s.units).toHaveLength(6)
     expect(s.log[0].text).toBe('Practice lists deployed.')
   })
+
+  it('quickStart skips an unmade opening roll and keeps the side Player A picked', () => {
+    expect(ok(newLobby(), { type: 'quickStart' })).toMatchObject({ status: 'setup', opening: null })
+    const s = ok(ok(lobby(), { type: 'setFaction', seat: 'A', faction: 'villains' }), { type: 'quickStart' })
+    expect(s.status).toBe('setup')
+    expect(s.lists.A?.faction).toBe('villains')
+    expect(s.lists.B?.faction).toBe('heroes')
+  })
+})
+
+describe('opening roll', () => {
+  it('teams wait for the roll, and each player rolls once', () => {
+    const s = newLobby()
+    expect(apply(s, { type: 'setFaction', seat: 'A', faction: 'heroes' }).error).toMatch(/Roll/)
+    expect(apply(s, { type: 'assignTeam', seat: 'A', list: sampleLists().A }).error).toMatch(/Roll/)
+    const one = ok(s, { type: 'rollOpening', seat: 'A' }, face(4))
+    expect(one.opening).toEqual({ rolls: { A: 4, B: null }, tie: null })
+    expect(apply(one, { type: 'rollOpening', seat: 'A' }).ok).toBe(false)
+    expect(apply(one, { type: 'assignTeam', seat: 'A', list: sampleLists().A }).ok).toBe(false)
+    expect(apply(lobby(), { type: 'rollOpening', seat: 'B' }).ok).toBe(false)
+  })
+
+  it('the host stays Player A with the higher roll', () => {
+    const s = rollFor(newLobby(), 5, 2)
+    expect(s).toMatchObject({ hostSeat: 'A', opening: { rolls: { A: 5, B: 2 } } })
+    expect(s.players.A.name).toBe('Alice')
+  })
+
+  it('a tie is rolled again', () => {
+    const s = rollFor(newLobby(), 3, 3)
+    expect(s.opening).toEqual({ rolls: { A: null, B: null }, tie: 3 })
+    expect(rollFor(s, 4, 1).opening).toEqual({ rolls: { A: 4, B: 1 }, tie: null })
+  })
+
+  it('the players trade seats when Player B rolls higher; the host keeps running the room', () => {
+    let s = ok(newLobby(), { type: 'setPlayMode', playMode: 'online' })
+    s = { ...s, players: { ...s.players, A: { ...s.players.A, uid: 'u-a' } } }
+    s = ok(s, { type: 'joinSeat', seat: 'B', uid: 'u-b', name: 'Bob' })
+    s = ok(s, { type: 'rollOpening', seat: 'A' }, makeCtx({ actor: 'A', rng: () => 0.2 }))
+    expect(apply(s, { type: 'rollOpening', seat: 'B' }, makeCtx({ actor: 'A' })).ok).toBe(false)
+    const res = apply(s, { type: 'rollOpening', seat: 'B' }, makeCtx({ actor: 'B', rng: () => 0.9 }))
+    expect(res.events).toContainEqual({ type: 'seatsDecided', swapped: true })
+    s = res.state
+    expect(s).toMatchObject({ hostSeat: 'B', opening: { rolls: { A: 6, B: 2 } } })
+    expect(s.players).toMatchObject({ A: { uid: 'u-b', name: 'Bob' }, B: { uid: 'u-a', name: 'Alice' } })
+    s = ok(s, { type: 'assignTeam', seat: 'A', list: sampleLists().A }, makeCtx({ actor: 'A' }))
+    s = ok(s, { type: 'assignTeam', seat: 'B', list: sampleLists().B }, makeCtx({ actor: 'B' }))
+    expect(apply(s, { type: 'startMatch' }, makeCtx({ actor: 'A' })).error).toMatch(/host/)
+    expect(apply(s, { type: 'startMatch' }, makeCtx({ actor: 'B' })).ok).toBe(true)
+  })
+
+  it('placeholder names follow the seat', () => {
+    const s = rollFor(createMatchState({ code: 'TEST02', hostName: 'Player A', now: 0 }), 1, 6)
+    expect([s.players.A.name, s.players.B.name]).toEqual(['Player A', 'Player B'])
+  })
+
+  it('only Player A chooses the side', () => {
+    expect(apply(lobby(), { type: 'setFaction', seat: 'B', faction: 'heroes' }).ok).toBe(false)
+    expect(apply(lobby(), { type: 'assignTeam', seat: 'B', list: sampleLists().B }).error).toMatch(/Player A chooses/)
+  })
 })
 
 describe('setup', () => {
-  it('moves a building when placement is legal', () => {
-    const s = ok(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 7, y: 8 })
-    expect(s.buildings.find((b) => b.id === 'b1')).toMatchObject({ x: 7, y: 8 })
+  const place = (x: number, y: number, entrance: 'N' | 'S' | 'E' | 'W' = 'S'): MatchAction => ({ type: 'placeBuilding', x, y, entrance })
+
+  it('players take turns placing buildings, Player A first, then terrain starts', () => {
+    let s = inSetup()
+    expect(s).toMatchObject({ setupStep: 'buildings', setupSeat: 'A', buildings: [] })
+    const online: MatchState = { ...s, playMode: 'online' }
+    expect(apply(online, place(8, 8), makeCtx({ actor: 'B' })).error).toMatch(/Player A's turn to place a building/)
+    expect(apply(online, place(8, 8), makeCtx({ actor: 'A' })).ok).toBe(true)
+    const turns: (string | null | undefined)[] = []
+    for (const [x, y, e] of [[7, 8, 'S'], [13, 8, 'E'], [8, 13, 'N'], [13, 13, 'N']] as const) {
+      turns.push(s.setupSeat)
+      expect(s.setupStep).toBe('buildings')
+      s = ok(s, place(x, y, e))
+    }
+    expect(turns).toEqual(['A', 'B', 'A', 'B'])
+    expect(s).toMatchObject({ setupStep: 'terrain', setupSeat: 'A' })
+    expect(s.buildings.map((b) => [b.id, b.x, b.y, b.entrance])).toEqual([
+      ['b1', 7, 8, 'S'],
+      ['b2', 13, 8, 'E'],
+      ['b3', 8, 13, 'N'],
+      ['b4', 13, 13, 'N'],
+    ])
+    expect(apply(s, place(8, 8)).ok).toBe(false)
   })
 
   it('keeps buildings out of the 2 squares in front of another building entrance', () => {
-    // b1's doorway faces south; one row lower puts b3 (y 13) within 2 squares of it.
-    const res = apply(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 8, y: 9 })
+    // The first doorway faces south, with its wall on row 11; row 13 is within 2 squares.
+    const res = apply(ok(inSetup(), place(8, 9)), place(8, 13, 'N'))
     expect(res.ok).toBe(false)
     expect(res.error).toMatch(/entrance/)
   })
 
-  it('rejects illegal placements and explains why in the log', () => {
-    const edge = apply(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 0, y: 8 })
-    expect(edge.ok).toBe(false)
-    expect(edge.state.buildings.find((b) => b.id === 'b1')).toMatchObject({ x: 8, y: 8 })
+  it('an illegal building is refused, explained, and does not use up the turn', () => {
+    const edge = apply(inSetup(), place(0, 8))
+    expect(edge).toMatchObject({ ok: false, state: { buildings: [], setupSeat: 'A' } })
     expect(edge.state.log[0].text).toMatch(/map edge/)
-
-    const overlap = apply(inSetup(), { type: 'moveBuilding', buildingId: 'b1', x: 12, y: 8 })
-    expect(overlap.ok).toBe(false)
+    const overlap = apply(ok(inSetup(), place(13, 8)), place(12, 8))
+    expect(overlap).toMatchObject({ ok: false, state: { setupSeat: 'B' } })
     expect(overlap.state.log[0].text).toBe('Buildings cannot overlap.')
   })
 
-  it('rotates the entrance clockwise', () => {
-    let s = ok(inSetup(), { type: 'rotateBuildingEntrance', buildingId: 'b1' })
-    expect(s.buildings[0].entrance).toBe('W')
-    s = ok(s, { type: 'rotateBuildingEntrance', buildingId: 'b1' })
-    expect(s.buildings[0].entrance).toBe('N')
+  it('always suggests a legal spot for the next building', () => {
+    expect(suggestBuilding([])).toMatchObject(DEFAULT_BUILDINGS[0])
+    let placed: BoardBuilding[] = [{ id: 'b1', x: 10, y: 10, w: 3, h: 3, entrance: 'S' }]
+    while (placed.length < DEFAULT_BUILDINGS.length) {
+      const next = suggestBuilding(placed)!
+      expect(placementError(next, placed)).toBeNull()
+      placed = [...placed, next]
+    }
   })
 
-  it('confirmSetup starts play with seeded, deterministic epic decks', () => {
+  it('setup leads to play with seeded, deterministic epic decks', () => {
     const s1 = playing(makeCtx({ rng: mulberry32(7) }))
     const s2 = playing(makeCtx({ rng: mulberry32(7) }))
     expect(s1.status).toBe('playing')
@@ -230,7 +331,7 @@ describe('setup', () => {
     expect(s1.epics.A.deck).toHaveLength(gameConstants.epicDeckSize)
     expect(s1.epics.B.deck).toHaveLength(gameConstants.epicDeckSize)
     expect(s1.epics).toEqual(s2.epics)
-    expect(apply(s1, { type: 'moveBuilding', buildingId: 'b1', x: 8, y: 9 }).ok).toBe(false)
+    expect(apply(s1, place(8, 9)).ok).toBe(false)
   })
 
   it('default buildings are legal', () => {
@@ -603,7 +704,7 @@ describe('action guards', () => {
   })
 
   it('online players may only edit their own lobby seat; the host controls the room', () => {
-    const s = ok(lobby(), { type: 'setPlayMode', playMode: 'online' })
+    const s = rollFor(ok(newLobby(), { type: 'setPlayMode', playMode: 'online' }), 6, 1)
     expect(apply(s, { type: 'assignTeam', seat: 'B', list: sampleLists().B }, makeCtx({ actor: 'A' })).ok).toBe(false)
     expect(apply(s, { type: 'assignTeam', seat: 'A', list: sampleLists().A }, makeCtx({ actor: 'A' })).ok).toBe(true)
     expect(apply(s, { type: 'setReady', seat: 'A', ready: true }, makeCtx({ actor: 'B' })).ok).toBe(false)
@@ -616,7 +717,7 @@ describe('action guards', () => {
   it('checks match status for lobby, setup and play actions', () => {
     expect(apply(inSetup(), { type: 'startMatch' }).ok).toBe(false)
     expect(apply(inSetup(), { type: 'assignTeam', seat: 'A', list: sampleLists().A }).ok).toBe(false)
-    expect(apply(playing(), { type: 'confirmSetup' }).ok).toBe(false)
+    expect(apply(playing(), { type: 'placeBuilding', x: 8, y: 8, entrance: 'S' }).ok).toBe(false)
     expect(apply(inSetup(), { type: 'moveUnit', unitId: EAGLE, x: 0, y: 2 }).ok).toBe(false)
     expect(apply(inSetup(), { type: 'adjustStat', unitId: EAGLE, stat: 'hp', delta: -1 }).ok).toBe(false)
     expect(apply(lobby(), { type: 'drawEpic', seat: 'A' }).ok).toBe(false)
@@ -627,10 +728,7 @@ describe('action guards', () => {
     expect(apply(playing(), { type: 'drawEpic', seat: 'B' }, makeCtx({ actor: 'B' })).ok).toBe(true)
   })
 
-  it('online, only the host locks setup and players only adjust their own units', () => {
-    const setup = online(inSetup())
-    expect(apply(setup, { type: 'confirmSetup' }, makeCtx({ actor: 'B' }))).toMatchObject({ ok: false, error: 'Only the host can do that.' })
-    expect(apply(setup, { type: 'confirmSetup' }, makeCtx({ actor: 'A' })).ok).toBe(true)
+  it('online, players only adjust their own units', () => {
     const s = online(playing())
     const asB = makeCtx({ actor: 'B' })
     expect(apply(s, { type: 'adjustStat', unitId: EAGLE, stat: 'hp', delta: -1 }, asB).ok).toBe(false)
@@ -723,6 +821,8 @@ describe('targeted abilities', () => {
     // Faces 4, 4 vs Shielded Wolffe: Defense 4 -> 0 hits; the Shield is spent.
     const fours = () => makeCtx({ rng: sequenceRng([0.55, 0.55]) })
     s = ok(patchUnit(placeAt(playing(), [WOLFFE, 0, 2]), WOLFFE, { statuses: { shield: 1 } }), attack(WOLFFE), fours())
+    expect(s.lastRoll).toMatchObject({ faces: [], awaitingShield: [WOLFFE] })
+    s = ok(s, { type: 'chooseShield', unitId: WOLFFE, spend: true }, fours())
     expect(s.lastRoll).toMatchObject({ faces: [4, 4], defense: 4, hits: 0, damage: 0 })
     expect(unit(s, WOLFFE).statuses.shield).toBeUndefined()
 
@@ -981,7 +1081,7 @@ describe('scenarios', () => {
   it('Control Point: B, A, B place tokens at building centers; one per building', () => {
     let s = lockedNoTerrain()
     expect(s).toMatchObject({ status: 'setup', setupStep: 'objectives', setupSeat: 'B' })
-    expect(apply(s, { type: 'moveBuilding', buildingId: 'b1', x: 9, y: 8 }).ok).toBe(false)
+    expect(apply(s, { type: 'placeBuilding', x: 9, y: 8, entrance: 'S' }).ok).toBe(false)
     expect(apply(s, { type: 'placeObjective', x: 8, y: 8 }, makeCtx({ actor: 'A' })).ok).toBe(false)
     expect(apply(s, { type: 'placeObjective', x: 0, y: 0 }).ok).toBe(false)
     s = ok(s, { type: 'placeObjective', x: 8, y: 8 })
@@ -1070,7 +1170,7 @@ describe('scenarios', () => {
 
 describe('terrain', () => {
   it('players alternate placing terrain, A first, and may finish early', () => {
-    let s = ok(inSetup(), { type: 'confirmSetup' })
+    let s = placeBuildings(inSetup())
     expect(s).toMatchObject({ setupStep: 'terrain', setupSeat: 'A' })
     expect(apply(online(s), { type: 'placeTerrain', x: 5, y: 12 }, makeCtx({ actor: 'B' })).ok).toBe(false)
     s = ok(s, { type: 'placeTerrain', x: 5, y: 12 })
@@ -1090,7 +1190,7 @@ describe('terrain', () => {
   const online = (st: MatchState): MatchState => ({ ...st, playMode: 'online' })
 
   it('rejects terrain near edges, starting zones, inside buildings and in front of entrances', () => {
-    const s = ok(inSetup(), { type: 'confirmSetup' })
+    const s = placeBuildings(inSetup())
     for (const [x, y, why] of [
       [1, 12, /edge/],
       [4, 4, /starting zone/],
@@ -1106,7 +1206,7 @@ describe('terrain', () => {
   })
 
   it('each player places at most TERRAIN_PER_PLAYER pieces, then the step ends', () => {
-    let s = ok(inSetup(), { type: 'confirmSetup' })
+    let s = placeBuildings(inSetup())
     for (let i = 0; i < 6; i++) {
       s = ok(s, { type: 'placeTerrain', x: 5, y: 6 + i })
       s = ok(s, { type: 'placeTerrain', x: 18, y: 6 + i })
@@ -1635,13 +1735,74 @@ describe('printed Basic Attack and passive effects', () => {
   it('Ka-Sheh Strikes: a crit stops the target spending Shield', () => {
     let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), EAGLE, { characterId: 'starlight-defender' })
     s = patchUnit(s, WOLFFE, { statuses: { shield: 1 } })
-    const crit = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'ka-sheh-strikes', targetUnitId: WOLFFE }, makeCtx({ rng: sequenceRng([0.99, 0, 0]) }))
+    const asked = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'ka-sheh-strikes', targetUnitId: WOLFFE })
+    const spend = (ctx: MatchContext) => ok(asked, { type: 'chooseShield', unitId: WOLFFE, spend: true }, ctx)
+    const crit = spend(makeCtx({ rng: sequenceRng([0.99, 0, 0]) }))
     expect(crit.lastRoll?.targets?.[0].defense).toBe(3)
     const after = ok(crit, { type: 'resolveRoll' })
     expect(unit(after, WOLFFE).statuses.shield).toBe(1)
-    const plain = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'ka-sheh-strikes', targetUnitId: WOLFFE }, miss(3))
+    const plain = spend(miss(3))
     expect(plain.lastRoll?.targets?.[0].defense).toBe(4)
     expect(unit(ok(plain, { type: 'resolveRoll' }), WOLFFE).statuses.shield).toBeUndefined()
+  })
+
+  describe('Shield is the defender\'s choice', () => {
+    const four = () => makeCtx({ rng: () => 0.55 })
+    const basic: MatchAction = { type: 'useAbility', unitId: EAGLE, abilityId: 'basic-attack', targetUnitId: WOLFFE }
+    const shielded = (s: MatchState, ...ids: string[]) => ids.reduce((acc, id) => patchUnit(acc, id, { statuses: { shield: 1 } }), s)
+
+    it('keeping the Shield leaves Defense alone', () => {
+      let s = ok(shielded(placeAt(playing(), [WOLFFE, 0, 2]), WOLFFE), basic, four())
+      s = ok(s, { type: 'chooseShield', unitId: WOLFFE, spend: false }, four())
+      expect(s.lastRoll).toMatchObject({ faces: [4, 4], defense: 3, hits: 2, pending: true })
+      expect(unit(s, WOLFFE).statuses.shield).toBe(1)
+      expect(s.lastRoll).not.toHaveProperty('awaitingShield')
+    })
+
+    it('only the defender decides, and play waits for them', () => {
+      const s: MatchState = { ...ok(shielded(placeAt(playing(), [WOLFFE, 0, 2]), WOLFFE), basic), playMode: 'online' }
+      const choose: MatchAction = { type: 'chooseShield', unitId: WOLFFE, spend: true }
+      expect(apply(s, choose, makeCtx({ actor: 'A' })).ok).toBe(false)
+      for (const a of [
+        { type: 'resolveRoll' },
+        { type: 'rerollDice', indices: [0] },
+        { type: 'moveUnit', unitId: EAGLE, x: 0, y: 1 },
+        { type: 'endActivation', unitId: EAGLE },
+        { type: 'adjustStatus', unitId: EAGLE, status: 'bleed', delta: 1 },
+      ] as MatchAction[]) {
+        expect(apply(s, a, makeCtx({ actor: 'A' })).error).toMatch(/Shield/)
+      }
+      const after = ok(s, choose, makeCtx({ actor: 'B' }))
+      expect(after.lastRoll?.faces).toHaveLength(2)
+      expect(apply(after, choose, makeCtx({ actor: 'B' })).ok).toBe(false)
+    })
+
+    it('a splash attack asks every shielded target before rolling once', () => {
+      let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 3], [BLAZE, 1, 4], ['B-siphon-2', 0, 4]), EAGLE, { upgradeIds: ['burning-splash'] })
+      s = shielded(s, BLAZE, 'B-siphon-2')
+      s = ok(s, { type: 'useAbility', unitId: EAGLE, abilityId: 'burning-splash', targetUnitId: WOLFFE }, four())
+      s = ok(s, { type: 'resolveRoll' }, four())
+      expect(s.lastRoll).toMatchObject({ followUp: 'splash', faces: [], awaitingShield: [BLAZE, 'B-siphon-2'] })
+      s = ok(s, { type: 'chooseShield', unitId: 'B-siphon-2', spend: true }, four())
+      expect(s.lastRoll).toMatchObject({ faces: [], awaitingShield: [BLAZE] })
+      s = ok(s, { type: 'chooseShield', unitId: BLAZE, spend: false }, four())
+      expect(s.lastRoll?.faces).toEqual([4])
+      expect(unit(s, BLAZE).statuses.shield).toBe(1)
+      expect(unit(s, 'B-siphon-2').statuses.shield).toBeUndefined()
+    })
+
+    it('a Counter asks the attacker about their own Shield, then resolves', () => {
+      let s = patchUnit(placeAt(playing(), [WOLFFE, 0, 1]), WOLFFE, { characterId: 'reaper' })
+      s = shielded(s, EAGLE)
+      s = ok(s, basic, makeCtx({ rng: () => 0 }))
+      s = ok(s, { type: 'resolveRoll' })
+      expect(s.lastRoll).toMatchObject({ followUp: 'counter', awaitingShield: [EAGLE] })
+      const hp = unit(s, EAGLE).hp
+      s = ok(s, { type: 'chooseShield', unitId: EAGLE, spend: true }, makeCtx({ rng: () => 0 }))
+      expect(s.lastRoll).toMatchObject({ followUp: 'counter', pending: false })
+      expect(unit(s, EAGLE)).toMatchObject({ hp, statuses: {} })
+      expect(ok(s, { type: 'endActivation', unitId: EAGLE }).activeSeat).toBe('B')
+    })
   })
 
   it("Divinity's Basic Attack heals her with 1 die when it deals damage", () => {

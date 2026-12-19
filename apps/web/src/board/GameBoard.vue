@@ -6,10 +6,11 @@ import BoardGrid from './BoardGrid.vue'
 import BoardControls from './BoardControls.vue'
 import UnitStandee from './UnitStandee.vue'
 import BuildingMesh from './BuildingMesh.vue'
+import ShieldPrompt from '../ui/ShieldPrompt.vue'
 import ActionToasts from '../ui/ActionToasts.vue'
 import ObjectiveToken from './ObjectiveToken.vue'
 import TerrainBlock from './TerrainBlock.vue'
-import { getCharacter } from '@astrum/game'
+import { BUILDING_COUNT, getCharacter } from '@astrum/game'
 import { BOARD_CENTER, MAP_SIZE } from './layout'
 
 const store = useGameStore()
@@ -47,11 +48,14 @@ const hint = computed(() => {
     return 'Your Downed unit dropped an objective token · click a square within Range 1 to place it'
   }
   if (g.status === 'setup') {
-    return store.selectedBuildingId
-      ? 'Click empty board to place it · click another building to switch · click it again to deselect'
-      : 'Click a building to select it, then click empty board to place it'
+    const who = g.players[g.setupSeat ?? 'A'].name || `Player ${g.setupSeat}`
+    if (!store.canPlaceBuilding) return `Waiting for ${who} to place a building`
+    return store.buildingDraft
+      ? `${who}: rotate the door if you like, then press Place building · click another blue square to move it`
+      : `${who}: click a blue square for building ${g.buildings.length + 1} of ${BUILDING_COUNT}`
   }
   if (g.status !== 'playing') return `${MAP_SIZE}×${MAP_SIZE}`
+  if (g.lastRoll?.awaitingShield) return 'An attacked unit has a Shield · Its player decides whether to spend it before the dice are rolled'
   if (store.epicDraft) {
     return store.epicOptions?.square?.keys.length
       ? 'Playing an Epic Card · Click a highlighted square, or play it without one'
@@ -109,14 +113,7 @@ function onCell(x: number, y: number) {
     return
   }
   if (g.status === 'setup') {
-    const hit = g.buildings.find((item) => x >= item.x && x < item.x + item.w && y >= item.y && y < item.y + item.h)
-    if (hit) {
-      store.selectBuilding(hit.id)
-      return
-    }
-    const b = g.buildings.find((item) => item.id === store.selectedBuildingId)
-    if (!b) return
-    store.moveBuildingTo(x - Math.floor(b.w / 2), y - Math.floor(b.h / 2))
+    store.aimBuilding(x, y)
     return
   }
   if (g.status !== 'playing') return
@@ -133,9 +130,7 @@ function onBuilding(id: string) {
     // Clicking a wall: Control Point tokens go to the center anyway.
     const b = g.buildings.find((x) => x.id === id)
     if (b && g.scenarioId === 'control-point') store.placeObjectiveAt(b.x + Math.floor(b.w / 2), b.y + Math.floor(b.h / 2))
-    return
   }
-  store.selectBuilding(id)
 }
 
 // Initial pose only; BoardControls refits the board to the canvas once it has a size.
@@ -170,8 +165,18 @@ const camPos: [number, number, number] = [
         :w="b.w"
         :h="b.h"
         :entrance="b.entrance"
-        :selected="b.id === store.selectedBuildingId"
         @select="onBuilding(b.id)"
+      />
+      <BuildingMesh
+        v-if="store.buildingDraft"
+        :key="`draft-${store.buildingDraft.entrance}`"
+        :x="store.buildingDraft.x"
+        :y="store.buildingDraft.y"
+        :w="store.buildingDraft.w"
+        :h="store.buildingDraft.h"
+        :entrance="store.buildingDraft.entrance"
+        :invalid="Boolean(store.buildingError)"
+        selected
       />
       <TerrainBlock
         v-for="t in terrain"
@@ -202,6 +207,7 @@ const camPos: [number, number, number] = [
         @select="store.selectUnit(u.id)"
       />
     </TresCanvas>
+    <ShieldPrompt />
     <ActionToasts />
     <p class="pointer-events-none absolute bottom-2 left-3 right-3 rounded bg-black/70 px-2 py-1 text-[11px] uppercase tracking-wide text-white/90">
       {{ hint }}

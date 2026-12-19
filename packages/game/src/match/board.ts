@@ -57,8 +57,34 @@ export const DEFAULT_BUILDINGS: readonly BoardBuilding[] = [
   { id: 'b4', x: 13, y: 13, w: 3, h: 3, entrance: 'N' },
 ]
 
+/** Buildings placed in all during setup; players alternate, Player A first. */
+export const BUILDING_COUNT = DEFAULT_BUILDINGS.length
+export const BUILDING_SIZE = 3
+
 export function defaultBuildings(): BoardBuilding[] {
   return DEFAULT_BUILDINGS.map((b) => ({ ...b }))
+}
+
+/** The next building to place, with its top-left corner on (x, y). */
+export function nextBuilding(placed: readonly BoardBuilding[], x: number, y: number, entrance: EntranceDir): BoardBuilding {
+  return { id: `b${placed.length + 1}`, x, y, w: BUILDING_SIZE, h: BUILDING_SIZE, entrance }
+}
+
+/** A legal spot for the next building: the standard layout's if one is free, else any. */
+export function suggestBuilding(placed: readonly BoardBuilding[]): BoardBuilding | null {
+  for (const d of DEFAULT_BUILDINGS) {
+    const b = nextBuilding(placed, d.x, d.y, d.entrance)
+    if (!placementError(b, placed)) return b
+  }
+  for (const entrance of ['S', 'N', 'E', 'W'] as const) {
+    for (let y = 0; y < MAP_SIZE; y++) {
+      for (let x = 0; x < MAP_SIZE; x++) {
+        const b = nextBuilding(placed, x, y, entrance)
+        if (!placementError(b, placed)) return b
+      }
+    }
+  }
+  return null
 }
 
 export function cellKey(x: number, y: number): string {

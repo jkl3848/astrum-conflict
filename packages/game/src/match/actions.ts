@@ -1,5 +1,5 @@
 import type { Faction, StatusId, TeamList } from '../types.js'
-import type { SeatId } from './board.js'
+import type { EntranceDir, SeatId } from './board.js'
 import type { EpicChoices } from './epics.js'
 import type { DiceRollView, MatchEndReason, MatchWinner, PlayMode } from './state.js'
 
@@ -8,6 +8,8 @@ export type MatchAction =
   // Lobby
   | { type: 'setPlayMode'; playMode: PlayMode }
   | { type: 'joinSeat'; seat: SeatId; uid: string; name: string }
+  /** Roll this seat's die to decide who is Player A (rules 02-game-setup). */
+  | { type: 'rollOpening'; seat: SeatId }
   | { type: 'setReady'; seat: SeatId; ready: boolean }
   | { type: 'setFaction'; seat: SeatId; faction: Faction }
   | { type: 'assignTeam'; seat: SeatId; list: TeamList }
@@ -16,9 +18,8 @@ export type MatchAction =
   /** Assign the sample lists to both seats and start. */
   | { type: 'quickStart' }
   // Setup
-  | { type: 'moveBuilding'; buildingId: string; x: number; y: number }
-  | { type: 'rotateBuildingEntrance'; buildingId: string }
-  | { type: 'confirmSetup' }
+  /** On your turn in the buildings step: place the next building, top-left corner on (x, y). */
+  | { type: 'placeBuilding'; x: number; y: number; entrance: EntranceDir }
   /** Place a terrain block on your turn during the terrain step. */
   | { type: 'placeTerrain'; x: number; y: number }
   /** Stop placing terrain (the other player may keep placing theirs). */
@@ -65,6 +66,8 @@ export type MatchAction =
    * effect (Timber!: who gains Stunned) when more than one target was hit.
    */
   | { type: 'resolveRoll'; chosenUnitId?: string | null; removeStatus?: StatusId | null }
+  /** The defender decides whether a targeted unit spends its Shield, before the dice are thrown. */
+  | { type: 'chooseShield'; unitId: string; spend: boolean }
   /** Objective Action: spend objectiveActionCost to claim a token in Range 1 (Bomb Threat). */
   | { type: 'objectiveAction'; unitId: string; objectiveId: string }
   /** Place a token your Downed unit dropped, within Range 1 of where it fell. */
@@ -123,5 +126,7 @@ export type MatchEvent =
   | { type: 'matchFinished'; winner: MatchWinner; reason: MatchEndReason; scores: Record<SeatId, number> }
   | { type: 'epicDrawn'; seat: SeatId; cardId: string }
   | { type: 'epicPlayed'; seat: SeatId; cardId: string; targetUnitId: string }
+  /** The opening roll is settled; `swapped` if the players traded seats. */
+  | { type: 'seatsDecided'; swapped: boolean }
   | { type: 'matchStarted' }
   | { type: 'setupConfirmed' }

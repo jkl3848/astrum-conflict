@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { allScenarios, getCharacter, getEpic, statusCap, type Faction, type StatusId, type TeamList } from '@astrum/game'
+import { BUILDING_COUNT, allScenarios, isDefaultName, seatsDecided, getCharacter, getEpic, statusCap, type Faction, type StatusId, type TeamList } from '@astrum/game'
 import { useGameStore } from '../stores/game'
 import { useRulesDrawer } from '../stores/rulesDrawer'
 import GameBoard from '../board/GameBoard.vue'
 import RulesDrawer from '../ui/RulesDrawer.vue'
+import OpeningRollPanel from '../ui/OpeningRollPanel.vue'
 import DiceTray from '../ui/DiceTray.vue'
 import TeamPicker from '../ui/TeamPicker.vue'
 import UnitInspector from '../ui/UnitInspector.vue'
@@ -17,35 +18,43 @@ const route = useRoute()
 const router = useRouter()
 const store = useGameStore()
 const drawer = useRulesDrawer()
+/** The seat the name box edits: yours online, the person who opened the match locally. */
+function nameSeat() {
+  return (store.online ? store.mySeat : store.game?.hostSeat) ?? 'A'
+}
 const NAME_KEY = 'astrum:displayName'
 const displayName = ref(
-  store.game?.players[store.mySeat ?? 'A'].name || localStorage.getItem(NAME_KEY) || 'Player A',
+  store.game?.players[nameSeat()].name || localStorage.getItem(NAME_KEY) || 'Player A',
 )
 watch(displayName, (name) => {
-  localStorage.setItem(NAME_KEY, name.trim())
+  if (!isDefaultName(name)) localStorage.setItem(NAME_KEY, name.trim())
   // Online names are sent when creating/joining; the server owns the room state.
   if (store.game && !store.online) {
-    store.game.players[store.mySeat ?? 'A'].name = name.trim() || `Player ${store.mySeat ?? 'A'}`
+    store.game.players[nameSeat()].name = name.trim() || `Player ${nameSeat()}`
   }
 })
+// Locally, the opening roll can move the person who opened the match to the other seat.
+watch(
+  () => store.game?.hostSeat,
+  () => {
+    if (store.game && !store.online) displayName.value = store.game.players[nameSeat()].name
+  },
+)
 const shareNote = ref('')
 const statusKeys: StatusId[] = ['bleed', 'slow', 'stunned', 'shield', 'stealth', 'heat', 'exposed']
 /** Bleed and Heat stack: click adds a token, the − button removes one. Others toggle. */
 const stacks = (s: StatusId) => statusCap(s) > 1
 
 const bothTeamsReady = computed(() => store.canStart())
-const playMode = computed(() => store.game?.playMode ?? 'local')
-const isLocal = computed(() => playMode.value === 'local')
 const isOnline = computed(() => Boolean(store.online))
-const isHost = computed(() => !isOnline.value || store.mySeat === 'A')
+const isHost = computed(() => !isOnline.value || store.mySeat === (store.game?.hostSeat ?? 'A'))
+/** Teams wait until the opening roll has settled who is Player A. */
+const decided = computed(() => Boolean(store.game && seatsDecided(store.game)))
 const routeCode = computed(() => (route.params.code ? String(route.params.code).toUpperCase() : null))
 const connecting = computed(() => store.onlineState === 'connecting')
 const opponentSeat = computed(() => (store.mySeat === 'A' ? 'B' : 'A'))
 const opponent = computed(() => store.game?.players[opponentSeat.value] ?? null)
 const scenario = computed(() => allScenarios.find((s) => s.id === store.game?.scenarioId) ?? null)
-const selectedBuilding = computed(() =>
-  store.game?.buildings.find((b) => b.id === store.selectedBuildingId) ?? null,
-)
 const activeName = computed(() => {
   const g = store.game
   if (!g) return ''
@@ -58,7 +67,7 @@ const turnBanner = computed(() => {
     if (store.setupStep === 'objectives') return 'Setup — objective tokens'
     if (store.setupStep === 'terrain') return 'Setup — terrain'
     if (store.setupStep === 'deploy') return 'Setup — deploy'
-    return 'Setup — place buildings'
+    return 'Setup — buildings'
   }
   if (g.status === 'finished') return 'Game over'
   return `${activeName.value}'s turn`
@@ -167,7 +176,8 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           Choose local hotseat or an online room, then load a saved list or draft.
         </p>
         <p v-if="isOnline" class="mt-1 text-sm font-bold text-[var(--color-teal)]">
-          You are Player {{ store.mySeat }}{{ isHost ? ' (host)' : '' }}.
+          <template v-if="decided">You are Player {{ store.mySeat }}{{ isHost ? ' (host)' : '' }}.</template>
+          <template v-else>You are the {{ isHost ? 'host' : 'guest' }}. The opening roll decides who is Player A.</template>
         </p>
 
         <div class="mt-4">
@@ -213,8 +223,10 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
         </label>
       </div>
 
-      <div class="mt-4 ink-panel p-4">
-        <h2 class="comic-title text-xl">{{ isLocal ? 'Player A faction' : 'Your faction' }}</h2>
+      <OpeningRollPanel class="mt-4" />
+
+      <div v-if="decided" class="mt-4 ink-panel p-4">
+        <h2 class="comic-title text-xl">Player A's side</h2>
         <p class="mt-1 text-sm text-white/70">
           Player A chooses Heroes or Villains. Player B takes the other side.
         </p>
@@ -236,7 +248,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
         </div>
       </div>
 
-      <div class="mt-4 grid gap-4 md:grid-cols-2">
+      <div v-if="decided" class="mt-4 grid gap-4 md:grid-cols-2">
         <TeamPicker
           v-if="store.canEditSeat('A')"
           seat="A"
@@ -252,7 +264,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           </p>
         </div>
         <TeamPicker
-          v-if="store.canEditSeat('B')"
+          v-if="store.canEditSeat('B') && store.game.players.B.faction"
           seat="B"
           :faction="store.game.players.B.faction"
           :selected="store.game.lists.B"
@@ -265,7 +277,9 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
             {{
               store.game.lists.B
                 ? `Team locked in: ${store.game.lists.B.name}.`
-                : store.game.players.B.uid
+                : store.canEditSeat('B')
+                  ? 'Player A chooses Heroes or Villains first; you take the other side.'
+                  : store.game.players.B.uid
                   ? 'Joined — picking a team.'
                   : 'Waiting for Player B to join and pick a team.'
             }}
@@ -282,7 +296,9 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
         >Start Match</button>
         <span class="text-sm text-white/60">
           {{
-            !isOnline
+            !decided
+              ? 'Roll for Player A first.'
+              : !isOnline
               ? 'Both seats need a team.'
               : !isHost
                 ? 'The host starts the match once both teams are in.'
@@ -339,19 +355,16 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
             v-if="store.setupStep === 'buildings'"
             class="rounded border-2 border-black/50 bg-black/35 p-2 text-xs text-white/80"
           >
-            Buildings are walls with a doorway. Click one to select, click it again to deselect, or pick a different building.
+            Buildings are walls with a doorway. Players take turns placing {{ BUILDING_COUNT }} of them.
           </div>
-          <button
+          <div
             v-for="b in store.game.buildings"
             v-show="store.setupStep === 'buildings'"
             :key="b.id"
-            type="button"
             class="w-full rounded border-2 border-black/50 bg-black/35 p-2 text-left text-sm"
-            :class="b.id === store.selectedBuildingId ? 'ring-2 ring-[var(--color-banner)]' : ''"
-            @click="store.selectBuilding(b.id)"
           >
             Building {{ b.id }} · {{ b.w }}×{{ b.h }} · door {{ b.entrance }}
-          </button>
+          </div>
           <div
             v-for="u in store.game.units.filter((x) => !x.removed)"
             :key="u.id"
@@ -471,37 +484,27 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
             >Done placing terrain</button>
           </div>
           <div v-if="store.game.status === 'setup' && store.setupStep === 'buildings'" class="ink-panel p-4">
-            <h3 class="comic-title text-lg">Building setup</h3>
+            <h3 class="comic-title text-lg">Buildings · {{ store.game.buildings.length }}/{{ BUILDING_COUNT }}</h3>
             <p class="mt-1 text-sm text-white/70">
-              Open walls, no roof. Keep them 2 squares from the map edge and starting zones.
+              Take turns placing buildings. Keep them 2 squares from the map edge, the starting zones and other
+              buildings' doors. Blue squares are legal centers.
             </p>
-            <p v-if="selectedBuilding" class="mt-2 text-sm">
-              Selected {{ selectedBuilding.id }} at {{ selectedBuilding.x }},{{ selectedBuilding.y }} · door {{ selectedBuilding.entrance }}
+            <p class="mt-2 text-sm font-bold text-[var(--color-banner)]">
+              {{ store.canPlaceBuilding ? `Player ${store.game.setupSeat}: your turn to place a building.` : `Waiting for Player ${store.game.setupSeat}.` }}
             </p>
-            <p v-else class="mt-2 text-sm text-white/60">No building selected.</p>
-            <div class="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                class="comic-btn secondary !py-1 !px-3 text-sm"
-                :disabled="!selectedBuilding"
-                @click="store.rotateBuildingEntrance()"
-              >Rotate entrance</button>
-              <button
-                type="button"
-                class="comic-btn secondary !py-1 !px-3 text-sm"
-                :disabled="!selectedBuilding"
-                @click="store.clearBuildingSelection()"
-              >Deselect</button>
+            <p v-if="store.buildingError" class="mt-2 text-sm text-[var(--color-villain-red)]" role="alert">{{ store.buildingError }}</p>
+            <div v-if="store.canPlaceBuilding" class="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 class="comic-btn !py-1 !px-3 text-sm"
-                :disabled="!isHost"
-                @click="store.confirmSetup()"
-              >
-                Lock buildings
+                :disabled="!store.buildingDraft || Boolean(store.buildingError)"
+                @click="store.placeBuilding()"
+              >Place building</button>
+              <button type="button" class="comic-btn secondary !py-1 !px-3 text-sm" @click="store.rotateBuilding()">
+                Rotate door ({{ store.buildingEntrance }})
               </button>
+              <button type="button" class="comic-btn secondary !py-1 !px-3 text-sm" @click="store.suggestBuildingSpot()">Suggest a spot</button>
             </div>
-            <p v-if="!isHost" class="mt-2 text-xs text-white/60">Either player can move buildings; the host locks them in.</p>
           </div>
           <div v-if="store.myPendingDrop" class="ink-panel border-2 border-[var(--color-banner)] p-3 text-sm">
             A Downed unit dropped an objective token. Click a square within Range 1 to place it, or
@@ -530,7 +533,7 @@ function pickTeam(seat: 'A' | 'B', list: TeamList) {
           </div>
           <UnitInspector v-if="store.selectedUnit" :unit="store.selectedUnit" />
           <div v-else class="ink-panel p-4 text-sm text-white/70">
-            {{ store.setupStep === 'buildings' ? 'Place buildings, choose a scenario, then lock the buildings.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : store.setupStep === 'deploy' ? 'Select one of your units to deploy it.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
+            {{ store.setupStep === 'buildings' ? 'Take turns placing buildings. Player B chooses the scenario.' : store.setupStep === 'terrain' ? 'Take turns placing terrain.' : store.setupStep === 'objectives' ? 'Place the scenario objective tokens.' : store.setupStep === 'deploy' ? 'Select one of your units to deploy it.' : 'Choose one unactivated character. Green squares are free; gold costs energy.' }}
           </div>
           <div v-if="store.selectedUnit && store.game.status === 'playing' && !store.game.epicMoves" class="flex flex-wrap gap-2 px-1">
             <button type="button" class="comic-btn !py-1 !px-3 text-sm" @click="store.endActivation()">End Activation</button>

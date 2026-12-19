@@ -6,7 +6,9 @@ import { useGameStore } from '../stores/game'
 const store = useGameStore()
 const roll = computed(() => store.game?.lastRoll ?? null)
 const modifier = computed(() => roll.value?.modifier ?? 0)
-const pending = computed(() => Boolean(roll.value?.pending))
+/** The dice are not thrown until the defender answers about a Shield (see ShieldPrompt). */
+const awaiting = computed(() => Boolean(roll.value?.awaitingShield))
+const pending = computed(() => Boolean(roll.value?.pending) && !awaiting.value)
 const target = computed(() => store.game?.units.find((u) => u.id === roll.value?.targetUnitId) ?? null)
 const targetName = computed(() => (target.value ? getCharacter(target.value.characterId)?.name ?? '' : ''))
 const roller = computed(() => store.game?.units.find((u) => u.id === roll.value?.unitId) ?? null)
@@ -60,6 +62,7 @@ function reroll() {
           {{ modifier ? ' · ' : '' }}beat Defense {{ roll.defense }}<template v-if="roll.armor"> · Armor {{ roll.armor }}</template>
         </span>
       </p>
+      <p v-if="awaiting" class="mt-2 text-sm font-bold text-[var(--color-banner)]">Waiting for a Shield decision before rolling.</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <button
           v-for="(f, i) in roll.faces"
@@ -84,7 +87,7 @@ function reroll() {
           >POW</span>
         </button>
       </div>
-      <ul v-if="multi" class="mt-2 space-y-0.5 text-sm" data-testid="roll-targets">
+      <ul v-if="multi && !awaiting" class="mt-2 space-y-0.5 text-sm" data-testid="roll-targets">
         <li v-for="t in roll.targets" :key="t.unitId">
           <span class="font-bold">{{ nameOf(t.unitId) }}</span>:
           {{ t.hits }} hit{{ t.hits === 1 ? '' : 's' }} vs Def {{ t.defense }}<template v-if="t.armor"> · Armor {{ t.armor }}</template>
@@ -92,7 +95,7 @@ function reroll() {
         </li>
         <li class="text-white/60">{{ pending ? 'Not applied yet' : 'Applied' }}</li>
       </ul>
-      <p v-if="target && !multi" class="mt-2 text-sm font-bold">
+      <p v-if="target && !multi && !awaiting" class="mt-2 text-sm font-bold">
         <template v-if="roll.kind === 'heal'">Heals {{ roll.damage }}</template>
         <template v-else>{{ roll.hits }} hit{{ roll.hits === 1 ? '' : 's' }} → {{ roll.damage }} damage</template>
         <span class="font-normal text-white/60">{{ pending ? ' (not applied yet)' : ' (applied)' }}</span>

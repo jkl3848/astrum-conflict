@@ -19,6 +19,11 @@ import {
   dropSquareOk,
   objectivePlacement,
   terrainPlacementError,
+  placementError,
+  nextBuilding,
+  suggestBuilding,
+  BUILDING_SIZE,
+  type EntranceDir,
   zoneAt,
   allZoneSquares,
   MAP_SIZE,
@@ -89,7 +94,9 @@ export interface EpicDraft {
 export const useGameStore = defineStore('game', () => {
   const game = ref<LocalGame | null>(null)
   const selectedUnitId = ref<string | null>(null)
-  const selectedBuildingId = ref<string | null>(null)
+  /** Where this device is about to place its building (top-left corner), shown as a ghost. */
+  const buildingSpot = ref<{ x: number; y: number } | null>(null)
+  const buildingEntrance = ref<EntranceDir>('S')
   const mode = ref<'offline' | 'online'>('offline')
   const mySeat = ref<SeatId | null>('A')
 
@@ -195,6 +202,25 @@ export const useGameStore = defineStore('game', () => {
       (setupStep.value === 'buildings' || setupStep.value === 'terrain') &&
       (game.value?.playMode === 'local' || mySeat.value === 'B'),
   )
+  /** Whether this device places the next building. */
+  const canPlaceBuilding = computed(() => {
+    const g = game.value
+    if (setupStep.value !== 'buildings' || !g?.setupSeat) return false
+    return g.playMode === 'local' || mySeat.value === g.setupSeat
+  })
+  const buildingDraft = computed(() =>
+    game.value && canPlaceBuilding.value && buildingSpot.value
+      ? nextBuilding(game.value.buildings, buildingSpot.value.x, buildingSpot.value.y, buildingEntrance.value)
+      : null,
+  )
+  /** Why the building cannot stand where it is aimed. */
+  const buildingError = computed(() =>
+    game.value && buildingDraft.value ? placementError(buildingDraft.value, game.value.buildings) : null,
+  )
+  /** Whether this device answers for `u`'s Shield (its player, or anyone in local hotseat). */
+  function canChooseShield(u: UnitState) {
+    return Boolean(game.value && (game.value.playMode === 'local' || mySeat.value === u.seat))
+  }
   /** Whether this device places the next terrain block. */
   const canPlaceTerrain = computed(() => {
     const g = game.value
@@ -228,6 +254,10 @@ export const useGameStore = defineStore('game', () => {
         const claimed = g.units.some((o) => o.seat !== deployer.seat && zoneAt(o.pos.x, o.pos.y) === zone)
         if (!claimed) keys.add(`${p.x},${p.y}`)
       }
+    } else if (canPlaceBuilding.value) {
+      // Squares the building's center may go on.
+      const half = Math.floor(BUILDING_SIZE / 2)
+      each((x, y) => !placementError(nextBuilding(g.buildings, x - half, y - half, buildingEntrance.value), g.buildings))
     } else if (canPlaceTerrain.value) {
       each((x, y) => !terrainPlacementError(x, y, g.buildings, g.terrain ?? []))
     } else if (canPlaceObjective.value && g.scenarioId !== SPECIAL_TARGET && g.setupSeat) {
@@ -324,7 +354,9 @@ export const useGameStore = defineStore('game', () => {
   function rebuildOnlineView() {
     if (!lastPublic) return
     const pub = lastPublic.state
-    const uidSeat = online.value?.seat ?? null
+    // The opening roll can swap the seats, so find this player by uid.
+    const uid = online.value?.uid
+    const uidSeat = (['A', 'B'] as const).find((s) => uid && pub.players[s].uid === uid) ?? online.value?.seat ?? null
     mySeat.value = uidSeat
     game.value = viewMatchState(pub, lastPrivate, uidSeat)
   }
@@ -439,10 +471,10 @@ export const useGameStore = defineStore('game', () => {
     switch (e.type) {
       case 'matchStarted':
         selectedUnitId.value = null
-        selectedBuildingId.value = null
+        buildingSpot.value = null
         break
       case 'setupConfirmed':
-        selectedBuildingId.value = null
+        buildingSpot.value = null
         selectedUnitId.value = firstReadyUnit(state, 'A')?.id ?? null
         break
       case 'epicPlayed':
@@ -492,7 +524,7 @@ export const useGameStore = defineStore('game', () => {
     game.value = createMatchState({ code, hostName: name, now: Date.now() })
     mode.value = 'offline'
     mySeat.value = 'A'
-    selectedBuildingId.value = null
+    buildingSpot.value = null
     return code
   }
 
@@ -507,6 +539,10 @@ export const useGameStore = defineStore('game', () => {
 
   function setReady(seat: SeatId, ready: boolean) {
     dispatch({ type: 'setReady', seat, ready })
+  }
+
+  function rollOpening(seat: SeatId) {
+    dispatch({ type: 'rollOpening', seat })
   }
 
   function setFaction(seat: SeatId, faction: Faction) {
@@ -531,28 +567,31 @@ export const useGameStore = defineStore('game', () => {
 
   // --- setup ---------------------------------------------------------------------
 
-  function selectBuilding(id: string) {
-    selectedUnitId.value = null
-    selectedBuildingId.value = selectedBuildingId.value === id ? null : id
+  /** Put the building being placed with its center on (x, y). */
+  function aimBuilding(x: number, y: number) {
+    if (!canPlaceBuilding.value) return
+    const half = Math.floor(BUILDING_SIZE / 2)
+    buildingSpot.value = { x: x - half, y: y - half }
   }
 
-  function clearBuildingSelection() {
-    selectedBuildingId.value = null
+  function rotateBuilding() {
+    const order = ['N', 'E', 'S', 'W'] as const
+    buildingEntrance.value = order[(order.indexOf(buildingEntrance.value) + 1) % order.length]
   }
 
-  function moveBuildingTo(x: number, y: number) {
-    if (!selectedBuildingId.value) return
-    dispatch({ type: 'moveBuilding', buildingId: selectedBuildingId.value, x, y })
+  /** Aim the building at a legal spot from the standard layout. */
+  function suggestBuildingSpot() {
+    const b = canPlaceBuilding.value && game.value ? suggestBuilding(game.value.buildings) : null
+    if (!b) return
+    buildingSpot.value = { x: b.x, y: b.y }
+    buildingEntrance.value = b.entrance
   }
 
-  function rotateBuildingEntrance() {
-    if (!selectedBuildingId.value) return
-    dispatch({ type: 'rotateBuildingEntrance', buildingId: selectedBuildingId.value })
-  }
-
-  function confirmSetup() {
-    selectedBuildingId.value = null
-    dispatch({ type: 'confirmSetup' })
+  function placeBuilding() {
+    const b = buildingDraft.value
+    if (!b) return
+    const res = dispatch({ type: 'placeBuilding', x: b.x, y: b.y, entrance: b.entrance })
+    if (res?.ok) buildingSpot.value = null
   }
 
   function setScenario(scenarioId: string) {
@@ -620,7 +659,6 @@ export const useGameStore = defineStore('game', () => {
     }
     if (id !== selectedUnitId.value) cancelTargeting()
     selectedUnitId.value = id
-    selectedBuildingId.value = null
   }
 
   function cancelTargeting() {
@@ -633,7 +671,12 @@ export const useGameStore = defineStore('game', () => {
 
   /** Apply a roll still open for rerolls before the acting player does something else. */
   function resolvePendingRoll() {
-    if (pendingRoll.value) dispatch({ type: 'resolveRoll' })
+    // While a Shield decision is open the roll cannot be applied yet.
+    if (pendingRoll.value && !pendingRoll.value.awaitingShield) dispatch({ type: 'resolveRoll' })
+  }
+
+  function chooseShield(unitId: string, spend: boolean) {
+    dispatch({ type: 'chooseShield', unitId, spend })
   }
 
   function moveSelectedTo(x: number, y: number) {
@@ -888,7 +931,17 @@ export const useGameStore = defineStore('game', () => {
     game,
     selectedUnitId,
     selectedUnit,
-    selectedBuildingId,
+    canPlaceBuilding,
+    buildingDraft,
+    buildingError,
+    buildingEntrance,
+    canChooseShield,
+    chooseShield,
+    rollOpening,
+    aimBuilding,
+    rotateBuilding,
+    suggestBuildingSpot,
+    placeBuilding,
     activatingUnitId,
     reachableKeys,
     reachCells,
@@ -931,7 +984,6 @@ export const useGameStore = defineStore('game', () => {
     clearTeam,
     canStart,
     startMatch,
-    confirmSetup,
     setupStep,
     canChooseScenario,
     canPlaceObjective,
@@ -950,10 +1002,6 @@ export const useGameStore = defineStore('game', () => {
     placeObjectiveAt,
     objectiveAction,
     dropObjectiveAt,
-    selectBuilding,
-    clearBuildingSelection,
-    moveBuildingTo,
-    rotateBuildingEntrance,
     quickStart,
     selectUnit,
     moveSelectedTo,

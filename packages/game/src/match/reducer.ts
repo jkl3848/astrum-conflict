@@ -6,7 +6,9 @@ import type { MatchAction, MatchActionType, MatchEvent } from './actions.js'
 import {
   cellKey,
   clampCell,
-  defaultBuildings,
+  BUILDING_COUNT,
+  nextBuilding,
+  type EntranceDir,
   diceFormula,
   isInsideBuilding,
   otherSeat,
@@ -46,6 +48,9 @@ import {
   terrainTargetingError,
   findUnit,
   hasReadyUnit,
+  isDefaultName,
+  rollerName,
+  seatsDecided,
   reachableFor,
   targetingError,
 } from './selectors.js'
@@ -73,6 +78,7 @@ import {
 import {
   clonePlain,
   type DiceRollView,
+  type FollowUp,
   type RollTarget,
   type MatchEndReason,
   type MatchState,
@@ -128,6 +134,7 @@ export function applyAction(state: MatchState, action: MatchAction, ctx: MatchCo
 const LOBBY_ACTIONS: readonly MatchActionType[] = [
   'setPlayMode',
   'joinSeat',
+  'rollOpening',
   'setReady',
   'setFaction',
   'assignTeam',
@@ -136,9 +143,7 @@ const LOBBY_ACTIONS: readonly MatchActionType[] = [
   'quickStart',
 ]
 const SETUP_ACTIONS: readonly MatchActionType[] = [
-  'moveBuilding',
-  'rotateBuildingEntrance',
-  'confirmSetup',
+  'placeBuilding',
   'setScenario',
   'placeTerrain',
   'finishTerrain',
@@ -187,6 +192,14 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if ((t === 'placeTerrain' || t === 'finishTerrain') && state.setupSeat && actor !== state.setupSeat) {
     return `It is Player ${state.setupSeat}'s turn to place terrain.`
   }
+  if (t === 'placeBuilding' && state.setupSeat && actor !== state.setupSeat) {
+    return `It is Player ${state.setupSeat}'s turn to place a building.`
+  }
+  if (action.type === 'chooseShield') {
+    if (state.status !== 'playing') return 'The match is not in play.'
+    const u = findUnit(state, action.unitId)
+    if (u && u.seat !== actor) return 'The player whose unit is attacked decides about its Shield.'
+  }
   if (action.type === 'deployUnit') {
     const u = findUnit(state, action.unitId)
     if (u && u.seat !== actor) return 'You can only deploy your own units.'
@@ -199,6 +212,7 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
   if (state.playMode === 'online') {
     switch (action.type) {
       case 'joinSeat':
+      case 'rollOpening':
       case 'setReady':
       case 'setFaction':
       case 'assignTeam':
@@ -208,8 +222,7 @@ export function actionGuardError(state: MatchState, action: MatchAction, actor: 
       case 'setPlayMode':
       case 'startMatch':
       case 'quickStart':
-      case 'confirmSetup':
-        if (actor !== 'A') return 'Only the host can do that.'
+        if (actor !== (state.hostSeat ?? 'A')) return 'Only the host can do that.'
         break
       case 'adjustStat':
       case 'toggleStatus':
@@ -229,11 +242,15 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return setPlayMode(tx, action.playMode)
     case 'joinSeat':
       return joinSeat(tx, action.seat, action.uid, action.name)
+    case 'rollOpening':
+      return rollOpening(tx, action.seat)
     case 'setReady':
       tx.s.players[action.seat].ready = action.ready
       return
     case 'setFaction':
-      return setFaction(tx, action.seat, action.faction)
+      // Rules 02-game-setup: Player A chooses Heroes or Villains.
+      if (action.seat !== 'A') return 'Player A chooses Heroes or Villains.'
+      return seatsDecided(tx.s) ? setFaction(tx, action.seat, action.faction) : ROLL_FIRST
     case 'assignTeam':
       return assignTeam(tx, action.seat, action.list)
     case 'clearTeam':
@@ -244,12 +261,8 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return startMatch(tx)
     case 'quickStart':
       return quickStart(tx)
-    case 'moveBuilding':
-      return moveBuilding(tx, action.buildingId, action.x, action.y)
-    case 'rotateBuildingEntrance':
-      return rotateBuildingEntrance(tx, action.buildingId)
-    case 'confirmSetup':
-      return confirmSetup(tx)
+    case 'placeBuilding':
+      return placeBuilding(tx, action.x, action.y, action.entrance)
     case 'setScenario':
       return setScenario(tx, action.scenarioId)
     case 'deployUnit':
@@ -280,6 +293,8 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return rerollDice(tx, action.indices)
     case 'resolveRoll':
       return resolveRoll(tx, action.chosenUnitId ?? null, action.removeStatus ?? null)
+    case 'chooseShield':
+      return chooseShield(tx, action.unitId, action.spend)
     case 'defend':
       return defend(tx, action.unitId)
     case 'rollAttack':
@@ -297,11 +312,15 @@ function handle(tx: Tx, action: MatchAction): HandlerResult {
       return
     case 'drawEpic':
       return drawEpic(tx, action.seat)
+    // The roll's targets must not change while a Shield decision is open.
     case 'adjustStat':
+      if (tx.s.lastRoll?.awaitingShield) return AWAITING_SHIELD
       return adjustStat(tx, action.unitId, action.stat, action.delta)
     case 'toggleStatus':
+      if (tx.s.lastRoll?.awaitingShield) return AWAITING_SHIELD
       return toggleStatus(tx, action.unitId, action.status)
     case 'adjustStatus':
+      if (tx.s.lastRoll?.awaitingShield) return AWAITING_SHIELD
       return adjustStatus(tx, action.unitId, action.status, action.delta)
     default: {
       const never: never = action
@@ -343,6 +362,9 @@ function setPlayMode(tx: Tx, playMode: MatchState['playMode']): HandlerResult {
     s.players.B.name = ''
     s.lists.B = null
     s.players.B.ready = false
+    // The player who joins has to roll too.
+    s.hostSeat = 'A'
+    s.opening = { rolls: { A: null, B: null }, tie: null }
   }
   log(tx, playMode === 'local' ? 'Local match — you pick both teams.' : 'Online match — pick your team and share the link.')
 }
@@ -365,6 +387,42 @@ function joinSeat(tx: Tx, seat: SeatId, uid: string, name: string): HandlerResul
   log(tx, `${name} joined as Player ${seat}`)
 }
 
+const ROLL_FIRST = 'Roll to decide who is Player A first.'
+
+/**
+ * Opening roll (02-game-setup): "Each player rolls a die. The player with the higher roll is
+ * Player A." The players trade seats if Player B rolled higher; a tie is rolled again.
+ */
+function rollOpening(tx: Tx, seat: SeatId): HandlerResult {
+  const s = tx.s
+  const o = s.opening
+  if (!o || seatsDecided(s)) return 'Player A has already been decided.'
+  if (o.rolls[seat] !== null) return 'You have already rolled.'
+  const face = rollD6(1, tx.ctx.rng)[0]
+  o.rolls[seat] = face
+  o.tie = null
+  log(tx, `${rollerName(s, seat)} rolled a ${face}.`)
+  const { A: a, B: b } = o.rolls
+  if (a === null || b === null) return
+  if (a === b) {
+    s.opening = { rolls: { A: null, B: null }, tie: a }
+    log(tx, 'A tie: both players roll again.')
+    return
+  }
+  const swapped = b > a
+  log(tx, `${rollerName(s, swapped ? 'B' : 'A')} rolled higher and is Player A.`)
+  if (swapped) {
+    o.rolls = { A: b, B: a }
+    s.players = { A: s.players.B, B: s.players.A }
+    s.hostSeat = otherSeat(s.hostSeat ?? 'A')
+  }
+  for (const id of ['A', 'B'] as const) {
+    s.players[id].ready = false
+    if (isDefaultName(s.players[id].name)) s.players[id].name = `Player ${id}`
+  }
+  tx.events.push({ type: 'seatsDecided', swapped })
+}
+
 function setFaction(tx: Tx, seat: SeatId, faction: Faction): HandlerResult {
   const s = tx.s
   const other = otherSeat(seat)
@@ -378,7 +436,11 @@ function setFaction(tx: Tx, seat: SeatId, faction: Faction): HandlerResult {
 
 function assignTeam(tx: Tx, seat: SeatId, list: TeamList): HandlerResult {
   const s = tx.s
-  if (!s.players[seat].faction) setFaction(tx, seat, list.faction)
+  if (!seatsDecided(s)) return ROLL_FIRST
+  if (!s.players[seat].faction) {
+    if (seat === 'B') return 'Player A chooses Heroes or Villains first.'
+    setFaction(tx, seat, list.faction)
+  }
   const seatFaction = s.players[seat].faction
   if (seatFaction && list.faction !== seatFaction) {
     log(tx, `${list.name} is a ${list.faction} list — seat ${seat} is ${seatFaction}.`)
@@ -403,25 +465,28 @@ function startMatch(tx: Tx): HandlerResult {
   const unknown = [...a.units, ...b.units].find((u) => !getCharacter(u.characterId))
   if (unknown) return `Unknown character ${unknown.characterId}.`
   s.units = [...placeList('A', a), ...placeList('B', b)]
-  s.buildings = defaultBuildings()
+  s.buildings = []
   s.status = 'setup'
   s.setupStep = 'buildings'
-  s.setupSeat = null
+  s.setupSeat = 'A'
   s.objectives = []
   s.terrain = []
   s.terrainDone = []
   s.players.A.ready = true
   s.players.B.ready = true
   ensureLocalSeatB(s)
-  log(tx, `${a.name} vs ${b.name} — place buildings, then begin.`)
+  log(tx, `${a.name} vs ${b.name} — take turns placing ${BUILDING_COUNT} buildings: ${playerLabel(s, 'A')} first.`)
   tx.events.push({ type: 'matchStarted' })
 }
 
 function quickStart(tx: Tx): HandlerResult {
-  const lists = sampleLists()
-  // Like the original flow, list mismatches are reported in the log and do not abort.
-  assignTeam(tx, 'A', lists.A)
-  assignTeam(tx, 'B', lists.B)
+  const squads = Object.values(sampleLists())
+  // Practice skips the opening roll if it has not been made.
+  if (!seatsDecided(tx.s)) tx.s.opening = null
+  // Keep the side Player A picked, if any; the other squad goes to Player B.
+  const a = squads.find((l) => l.faction === tx.s.players.A.faction) ?? squads[0]
+  assignTeam(tx, 'A', a)
+  assignTeam(tx, 'B', squads.find((l) => l !== a)!)
   const err = startMatch(tx)
   log(tx, 'Practice lists deployed.')
   return err
@@ -430,31 +495,29 @@ function quickStart(tx: Tx): HandlerResult {
 // ---------------------------------------------------------------------------
 // Setup
 
-function moveBuilding(tx: Tx, buildingId: string, x: number, y: number): HandlerResult {
+/** Players take turns placing buildings, Player A first; then they place terrain. */
+function placeBuilding(tx: Tx, x: number, y: number, entrance: EntranceDir): HandlerResult {
   const s = tx.s
-  if (s.status !== 'setup' || setupStep(s) !== 'buildings') return 'Buildings can only be moved during setup.'
-  const current = s.buildings.find((b) => b.id === buildingId)
-  if (!current) return 'Unknown building.'
-  const next = { ...current, x: Math.round(x), y: Math.round(y) }
-  const err = placementError(next, s.buildings.filter((b) => b.id !== current.id))
+  if (setupStep(s) !== 'buildings' || !s.setupSeat) return 'All the buildings are placed.'
+  const seat = s.setupSeat
+  const next = nextBuilding(s.buildings, x, y, entrance)
+  const err = placementError(next, s.buildings)
   if (err) {
     log(tx, err)
     return err
   }
-  current.x = next.x
-  current.y = next.y
-  log(tx, `Moved building to ${next.x},${next.y}`)
-}
-
-function rotateBuildingEntrance(tx: Tx, buildingId: string): HandlerResult {
-  const s = tx.s
-  if (s.status !== 'setup' || setupStep(s) !== 'buildings') return 'Buildings can only be changed during setup.'
-  const current = s.buildings.find((b) => b.id === buildingId)
-  if (!current) return 'Unknown building.'
-  const order = ['N', 'E', 'S', 'W'] as const
-  const i = order.indexOf(current.entrance)
-  current.entrance = order[(i + 1) % order.length]
-  log(tx, `Entrance now faces ${current.entrance}`)
+  s.buildings = [...s.buildings, next]
+  log(tx, `${playerLabel(s, seat)} placed a building at ${x},${y} (${s.buildings.length}/${BUILDING_COUNT}).`)
+  if (s.buildings.length < BUILDING_COUNT) {
+    s.setupSeat = otherSeat(seat)
+    return
+  }
+  s.setupStep = 'terrain'
+  s.setupSeat = 'A'
+  s.terrain = []
+  s.terrainDone = []
+  log(tx, `Buildings placed. Take turns placing terrain (up to ${TERRAIN_PER_PLAYER} each): ${playerLabel(s, 'A')} first.`)
+  tx.events.push({ type: 'setupConfirmed' })
 }
 
 function setupStep(s: MatchState): SetupStep {
@@ -468,20 +531,6 @@ function setScenario(tx: Tx, scenarioId: string): HandlerResult {
   if (!scenario) return `Unknown scenario ${scenarioId}.`
   s.scenarioId = scenario.id
   log(tx, `${playerLabel(s, 'B')} chose the ${scenario.name} scenario.`)
-}
-
-/** Lock the buildings; players then take turns placing terrain, Player A first. */
-function confirmSetup(tx: Tx): HandlerResult {
-  const s = tx.s
-  if (s.status !== 'setup') return 'Not in setup.'
-  if (!s.lists.A || !s.lists.B) return 'Both seats need a team.'
-  if (setupStep(s) !== 'buildings') return 'Buildings are already locked.'
-  s.setupStep = 'terrain'
-  s.setupSeat = 'A'
-  s.terrain = []
-  s.terrainDone = []
-  log(tx, `Buildings locked. Take turns placing terrain (up to ${TERRAIN_PER_PLAYER} each): ${playerLabel(s, 'A')} first.`)
-  tx.events.push({ type: 'setupConfirmed' })
 }
 
 function terrainPlaced(s: MatchState, seat: SeatId): number {
@@ -503,7 +552,7 @@ function advanceTerrain(tx: Tx, seat: SeatId) {
 
 function placeTerrain(tx: Tx, x: number, y: number): HandlerResult {
   const s = tx.s
-  if (setupStep(s) !== 'terrain' || !s.setupSeat) return 'Terrain is placed after the buildings are locked.'
+  if (setupStep(s) !== 'terrain' || !s.setupSeat) return 'Terrain is placed after the buildings.'
   const seat = s.setupSeat
   if (terrainFinished(s, seat)) return 'You have finished placing terrain.'
   const err = terrainPlacementError(x, y, s.buildings, s.terrain ?? [])
@@ -596,7 +645,7 @@ function placeObjective(
   where: { x?: number | null; y?: number | null; unitId?: string | null },
 ): HandlerResult {
   const s = tx.s
-  if (setupStep(s) !== 'objectives' || !s.setupSeat) return 'Lock the buildings before placing objective tokens.'
+  if (setupStep(s) !== 'objectives' || !s.setupSeat) return 'Objective tokens are placed after the terrain.'
   const seat = s.setupSeat
   const placed = objectivePlacement(s, seat, where)
   if ('error' in placed) {
@@ -688,7 +737,13 @@ function spendActionEnergy(tx: Tx, u: UnitState, amount: number) {
   act.abilityEnergySpent += amount
 }
 
+const AWAITING_SHIELD = 'Waiting for the defender to decide about a Shield.'
+
 function rejectIfRollPending(tx: Tx): string | undefined {
+  if (tx.s.lastRoll?.awaitingShield) {
+    log(tx, AWAITING_SHIELD)
+    return AWAITING_SHIELD
+  }
   if (tx.s.lastRoll?.pending) {
     log(tx, 'Reroll or apply the current roll first.')
     return 'A roll is waiting to be resolved.'
@@ -831,17 +886,9 @@ function scoreRoll(roll: DiceRollView): void {
   }
 }
 
-/**
- * Declare `target` as the target of an attack: it spends Shield for +1 Defense (the engine
- * always spends it, as it can only help the defender).
- */
-function declareTarget(
-  tx: Tx,
-  target: UnitState,
-  attacker?: UnitState | null,
-  ability?: Ability | null,
-): RollTarget {
-  let defense = effectiveDefense(tx.s, target)
+/** Declare `target` as the target of an attack. Its Shield is its player's choice (`throwOrAsk`). */
+function declareTarget(tx: Tx, target: UnitState, attacker?: UnitState | null): RollTarget {
+  const defense = effectiveDefense(tx.s, target)
   let armor = unitTraits(target).armor
   // Wolffe: "When attacking a target at Range 5 or farther, ignore Armor."
   const far = attacker ? passiveEffects(attacker).ignoreArmorFromRange : undefined
@@ -849,16 +896,74 @@ function declareTarget(
     armor = 0
     log(tx, `${charName(attacker)} ignores ${charName(target)}'s Armor at long range.`)
   }
-  if (target.statuses.shield && ability?.critBlocksShield) {
-    // Ka-Sheh Strikes: the Shield is spent only if no crit is rolled (decided by scoreRoll).
-    return { unitId: target.id, defense: defense + 1, baseDefense: defense, shield: true, armor, hits: 0, damage: 0 }
+  return { unitId: target.id, defense, armor, hits: 0, damage: 0 }
+}
+
+/**
+ * Throw a declared roll's dice, unless a target has a Shield: "Unit can spend this when
+ * declared the target of attack" (16-status-effects), so its player answers first.
+ */
+function throwOrAsk(tx: Tx, roll: DiceRollView, dice: number): HandlerResult {
+  const s = tx.s
+  s.lastRoll = roll
+  roll.dice = dice
+  const shielded = (roll.targets ?? []).filter((t) => !t.terrain && findUnit(s, t.unitId)?.statuses.shield)
+  if (!shielded.length) return throwDice(tx)
+  scoreRoll(roll)
+  roll.pending = true
+  roll.awaitingShield = shielded.map((t) => t.unitId)
+  for (const t of shielded) {
+    const u = findUnit(s, t.unitId)!
+    log(tx, `${roll.abilityName} targets ${charName(u)}: ${playerLabel(s, u.seat)} may spend its Shield (+1 Defense).`)
   }
-  if (target.statuses.shield) {
+}
+
+/** Throw the dice of the declared roll, then leave it open for rerolls or resolve it. */
+function throwDice(tx: Tx): HandlerResult {
+  const s = tx.s
+  const roll = s.lastRoll!
+  const u = findUnit(s, roll.unitId)!
+  roll.faces = rollD6(roll.dice ?? 0, tx.ctx.rng)
+  delete roll.dice
+  scoreRoll(roll)
+  roll.pending = (roll.targets?.length ?? 0) > 0 || (roll.kind === 'heal' && Boolean(roll.targetUnitId))
+  roll.rerolls = 0
+  logRoll(tx, roll, roll.followUp === 'counter' ? '(Counter)' : roll.followUp === 'splash' ? '(splash)' : `(−${roll.energySpent} EN)`)
+  tx.events.push({ type: 'diceRolled', unitId: u.id, roll })
+  // Counter attacks have no rerolls.
+  if (roll.pending && (roll.followUp === 'counter' || (!canAffordReroll(u) && !chooseNeeded(s, roll)))) {
+    return resolveRoll(tx, null)
+  }
+}
+
+/** The attacked unit's player spends its Shield (+1 Defense for this attack) or keeps it. */
+function chooseShield(tx: Tx, unitId: string, spend: boolean): HandlerResult {
+  const s = tx.s
+  const roll = s.lastRoll
+  const target = findUnit(s, unitId)
+  const entry = roll?.targets?.find((t) => t.unitId === unitId)
+  if (!roll?.awaitingShield?.includes(unitId) || !target || !entry) return 'That unit has no Shield to decide about.'
+  const source = findUnit(s, roll.unitId)
+  const ability = source ? unitAbilities(source).find((a) => a.id === roll.abilityId) : null
+  if (!spend || !target.statuses.shield) log(tx, `${charName(target)} keeps its Shield.`)
+  else if (ability?.critBlocksShield) {
+    // Ka-Sheh Strikes: the Shield is only spent if no crit is rolled (decided by scoreRoll).
+    entry.baseDefense = entry.defense
+    entry.defense += 1
+    entry.shield = true
+    log(tx, `${charName(target)} will spend its Shield unless a crit is rolled.`)
+  } else {
     delete target.statuses.shield
-    defense += 1
+    entry.defense += 1
     log(tx, `${charName(target)} spends Shield (+1 Defense).`)
   }
-  return { unitId: target.id, defense, armor, hits: 0, damage: 0 }
+  const left = roll.awaitingShield.filter((id) => id !== unitId)
+  if (left.length) {
+    roll.awaitingShield = left
+    return
+  }
+  delete roll.awaitingShield
+  return throwDice(tx)
 }
 
 /** Self effects of an ability (heal, Energy, status tokens), applied when it is used. */
@@ -1118,25 +1223,18 @@ function resolveAbility(
     base.formula = diceFormula(ability.dice + bonusDice, base.modifier)
     log(tx, `${ability.name}: +${bonusDice} dice for ${per!.status} on ${charName(targets[0])}.`)
   }
-  const faces = rollD6(ability.dice + bonusDice, tx.ctx.rng)
-  const roll: DiceRollView = { ...base, faces, modified: [], hits: 0, damage: 0, crits: [] }
+  const roll: DiceRollView = { ...base, faces: [], modified: [], hits: 0, damage: 0, crits: [] }
   if (ability.kind === 'heal' && passiveEffects(u).healCleanse) roll.cleanse = true
   if (terrainTarget) {
     roll.targets = [
       { unitId: terrainTarget.id, terrain: true, defense: BREAKABLE_DEFENSE, armor: 0, hits: 0, damage: 0 },
     ]
   } else if (isAttack || ability.blast) {
-    roll.targets = targets.map((t) => declareTarget(tx, t, u, ability))
+    roll.targets = targets.map((t) => declareTarget(tx, t, u))
     if (!targets.length) roll.defense = 3
     if (ability.choose) roll.choose = { ...ability.choose }
   }
-  scoreRoll(roll)
-  roll.pending = (roll.targets?.length ?? 0) > 0 || (roll.kind === 'heal' && targets.length > 0)
-  roll.rerolls = 0
-  s.lastRoll = roll
-  logRoll(tx, roll, `(−${ability.energy} EN)`)
-  tx.events.push({ type: 'diceRolled', unitId: u.id, roll: s.lastRoll })
-  if (roll.pending && !canAffordReroll(u) && !chooseNeeded(s, roll)) return resolveRoll(tx, null)
+  return throwOrAsk(tx, roll, ability.dice + bonusDice)
 }
 
 function logRoll(tx: Tx, roll: DiceRollView, suffix: string) {
@@ -1178,6 +1276,7 @@ function rerollDice(tx: Tx, indices: number[]): HandlerResult {
   const s = tx.s
   const roll = s.lastRoll
   if (!roll?.pending) return 'There is no roll to reroll.'
+  if (roll.awaitingShield) return AWAITING_SHIELD
   const u = findUnit(s, roll.unitId)
   if (!u || !canActWith(s, u)) return 'That unit cannot act now.'
   const unique = [...new Set(indices)]
@@ -1213,6 +1312,7 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
   const s = tx.s
   const roll = s.lastRoll
   if (!roll?.pending) return 'There is no roll to resolve.'
+  if (roll.awaitingShield) return AWAITING_SHIELD
   const source = findUnit(s, roll.unitId)
   if (roll.kind === 'heal') {
     roll.pending = false
@@ -1308,57 +1408,85 @@ function resolveRoll(tx: Tx, chosenUnitId: string | null, removeStatus: StatusId
   }
   if (checkWipeout(tx)) return
 
+  const next: FollowUp[] = []
   // Counter: each attacked unit with COUNTER makes a basic attack against the attacker.
   if (source && roll.followUp !== 'counter' && !ability?.noCounter) {
     for (const defender of struck) {
-      if (s.status !== 'playing' || source.downed) break
-      if (!defender.downed && unitTraits(defender).counter) counterAttack(tx, defender, source)
+      if (unitTraits(defender).counter) next.push({ type: 'counter', defenderId: defender.id, attackerId: source.id })
     }
   }
-
   // Splash: roll the same attack against each other unit in range of the target.
   const primary = roll.targets?.length === 1 ? findUnit(s, roll.targets[0].unitId) : null
-  if (ability?.splash && roll.followUp !== 'splash' && primary && source && !source.downed && s.status === 'playing') {
-    const hit = s.units.filter(
-      (o) =>
-        !o.downed &&
-        o.id !== source.id &&
-        o.id !== primary.id &&
-        !o.statuses.stealth &&
-        rangeBetween(primary.pos, o.pos) <= ability.splash!.range,
-    )
-    if (hit.length) {
-      const splash: DiceRollView = {
-        faces: rollD6(ability.dice, tx.ctx.rng),
-        modified: [],
-        modifier: roll.modifier,
-        formula: roll.formula,
-        abilityName: `${ability.name} (splash)`,
-        energySpent: 0,
-        hits: 0,
-        damage: 0,
-        crits: [],
-        kind: roll.kind,
-        unitId: source.id,
-        abilityId: ability.id,
-        targetUnitId: hit.length === 1 ? hit[0].id : null,
-        targets: hit.map((o) => declareTarget(tx, o, source, ability)),
-        followUp: 'splash',
-        pending: true,
-        rerolls: 0,
-      }
-      scoreRoll(splash)
-      s.lastRoll = splash
-      logRoll(tx, splash, '(splash)')
-      tx.events.push({ type: 'diceRolled', unitId: source.id, roll: splash })
-      if (!canAffordReroll(source)) return resolveRoll(tx, null)
-    }
+  if (ability?.splash && roll.followUp !== 'splash' && primary && source) {
+    next.push({
+      type: 'splash',
+      sourceId: source.id,
+      primaryId: primary.id,
+      abilityId: ability.id,
+      modifier: roll.modifier,
+      formula: roll.formula,
+    })
+  }
+  if (next.length) s.followUps = [...next, ...(s.followUps ?? [])]
+  return runFollowUps(tx)
+}
+
+/** Make the queued Counter and splash attacks, stopping whenever one waits on a player. */
+function runFollowUps(tx: Tx): HandlerResult {
+  const s = tx.s
+  while (s.followUps?.length && s.status === 'playing' && !s.lastRoll?.pending) {
+    const [next, ...rest] = s.followUps
+    s.followUps = rest
+    const err = next.type === 'counter' ? counterAttack(tx, next.defenderId, next.attackerId) : splashAttack(tx, next)
+    if (err) return err
   }
 }
 
-/** A Counter attack: the defender's basic attack, rolled and applied at once (no rerolls). */
-function counterAttack(tx: Tx, defender: UnitState, attacker: UnitState) {
+function splashAttack(tx: Tx, next: Extract<FollowUp, { type: 'splash' }>): HandlerResult {
   const s = tx.s
+  const source = findUnit(s, next.sourceId)
+  const primary = findUnit(s, next.primaryId)
+  const ability = source ? unitAbilities(source).find((a) => a.id === next.abilityId) : null
+  if (!source || source.downed || !primary || !ability?.splash) return
+  const range = ability.splash.range
+  const hit = s.units.filter(
+    (o) =>
+      !o.downed &&
+      o.id !== source.id &&
+      o.id !== primary.id &&
+      !o.statuses.stealth &&
+      rangeBetween(primary.pos, o.pos) <= range,
+  )
+  if (!hit.length) return
+  return throwOrAsk(
+    tx,
+    {
+      faces: [],
+      modified: [],
+      modifier: next.modifier,
+      formula: next.formula,
+      abilityName: `${ability.name} (splash)`,
+      energySpent: 0,
+      hits: 0,
+      damage: 0,
+      crits: [],
+      kind: ability.kind,
+      unitId: source.id,
+      abilityId: ability.id,
+      targetUnitId: hit.length === 1 ? hit[0].id : null,
+      targets: hit.map((o) => declareTarget(tx, o, source)),
+      followUp: 'splash',
+    },
+    ability.dice,
+  )
+}
+
+/** A Counter attack: the defender's basic attack, rolled and applied at once (no rerolls). */
+function counterAttack(tx: Tx, defenderId: string, attackerId: string): HandlerResult {
+  const s = tx.s
+  const defender = findUnit(s, defenderId)
+  const attacker = findUnit(s, attackerId)
+  if (!defender || defender.downed || !attacker || attacker.downed) return
   const basic = unitAbilities(defender).find(
     (a) => a.id === 'basic-attack' && (a.kind === 'melee' || a.kind === 'ranged') && a.dice > 0,
   )
@@ -1369,30 +1497,27 @@ function counterAttack(tx: Tx, defender: UnitState, attacker: UnitState) {
     log(tx, `${charName(defender)} cannot Counter: ${reason}`)
     return
   }
-  const roll: DiceRollView = {
-    faces: rollD6(basic.dice, tx.ctx.rng),
-    modified: [],
-    modifier: basic.modifier ?? 0,
-    formula: diceFormula(basic.dice, basic.modifier ?? 0),
-    abilityName: `${basic.name} (Counter)`,
-    energySpent: 0,
-    hits: 0,
-    damage: 0,
-    crits: [],
-    kind: basic.kind,
-    unitId: defender.id,
-    abilityId: basic.id,
-    targetUnitId: attacker.id,
-    targets: [declareTarget(tx, attacker, defender, basic)],
-    followUp: 'counter',
-    pending: true,
-    rerolls: 0,
-  }
-  scoreRoll(roll)
-  s.lastRoll = roll
-  logRoll(tx, roll, '(Counter)')
-  tx.events.push({ type: 'diceRolled', unitId: defender.id, roll })
-  resolveRoll(tx, null)
+  return throwOrAsk(
+    tx,
+    {
+      faces: [],
+      modified: [],
+      modifier: basic.modifier ?? 0,
+      formula: diceFormula(basic.dice, basic.modifier ?? 0),
+      abilityName: `${basic.name} (Counter)`,
+      energySpent: 0,
+      hits: 0,
+      damage: 0,
+      crits: [],
+      kind: basic.kind,
+      unitId: defender.id,
+      abilityId: basic.id,
+      targetUnitId: attacker.id,
+      targets: [declareTarget(tx, attacker, defender)],
+      followUp: 'counter',
+    },
+    basic.dice,
+  )
 }
 
 /** Objective Action (08-unit-actions): spend Energy to claim a token in Range 1. */

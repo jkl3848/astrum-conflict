@@ -73,20 +73,32 @@ function uidsOf(state: PublicMatchState | MatchState): Record<SeatId, string | n
   return { A: state.players.A.uid ?? null, B: state.players.B.uid ?? null }
 }
 
+function previousByUid(loaded: LoadedMatch): Record<string, PrivateSeatState | null | undefined> {
+  const players = loaded.game.players as PublicMatchState['players']
+  const out: Record<string, PrivateSeatState | null | undefined> = {}
+  for (const seat of ['A', 'B'] as const) {
+    const uid = players[seat].uid
+    if (uid) out[uid] = loaded.privates[seat]
+  }
+  return out
+}
+
 /** Splits a full state into the docs to write, skipping private docs that did not change. */
 export function toWrite(
   next: MatchState,
   version: number,
-  previous: Partial<Record<SeatId, PrivateSeatState | null>> = {},
+  previous?: LoadedMatch,
 ): MatchWrite {
   const capped = next.log.length > MAX_LOG_ENTRIES ? { ...next, log: next.log.slice(0, MAX_LOG_ENTRIES) } : next
   const split = splitMatchState(capped)
   const uids = uidsOf(capped)
+  // The opening roll can swap seats, so compare each player's doc, not each seat's.
+  const before = previous ? previousByUid(previous) : {}
   const privates: Record<string, PrivateSeatState> = {}
   for (const seat of ['A', 'B'] as const) {
     const uid = uids[seat]
     if (!uid) continue
-    const prev = previous[seat]
+    const prev = before[uid]
     if (prev && JSON.stringify(prev) === JSON.stringify(split.private[seat])) continue
     privates[uid] = split.private[seat]
   }
@@ -124,7 +136,7 @@ export function joinMatch(loaded: LoadedMatch, uid: string, name: string, deps: 
   const { state, version } = loadFullState(loaded)
   const res = applyAction(state, { type: 'joinSeat', seat: 'B', uid, name }, { rng: deps.rng, now: deps.now, actor: null })
   if (!res.ok) throw new HttpsError('failed-precondition', res.error)
-  return { seat: 'B', write: toWrite(res.state, version + 1, loaded.privates) }
+  return { seat: 'B', write: toWrite(res.state, version + 1, loaded) }
 }
 
 /** Events with the opponent's drawn card ids blanked (e.g. a unit you downed makes them draw). */
@@ -180,5 +192,7 @@ export function runDispatch(loaded: LoadedMatch, uid: string, data: unknown, dep
   const res = applyAction(state, action, { rng: deps.rng, now: deps.now, actor: seat })
   if (!res.ok) throw new HttpsError('failed-precondition', res.error)
 
-  return { seat, write: toWrite(res.state, version + 1, loaded.privates), events: eventsForSeat(res.events, seat) }
+  // The opening roll may have moved the caller to the other seat.
+  const after = seatOf(res.state.players, uid) ?? seat
+  return { seat: after, write: toWrite(res.state, version + 1, loaded), events: eventsForSeat(res.events, after) }
 }

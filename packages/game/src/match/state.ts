@@ -69,6 +69,28 @@ export interface DiceRollView {
   cleanse?: boolean
   /** Status the attacker gives one hit target when the roll resolves (Timber!). */
   choose?: { status: StatusId; count: number } | null
+  /** Dice to throw once the defenders have answered `awaitingShield`. */
+  dice?: number
+  /**
+   * Targets with a Shield whose player has not yet said whether to spend it (16-status-effects:
+   * "when declared the target of attack"). The dice are thrown once this is empty.
+   */
+  awaitingShield?: string[]
+}
+
+/** An attack waiting its turn after the current one: Counters, then splash. */
+export type FollowUp =
+  | { type: 'counter'; defenderId: string; attackerId: string }
+  | { type: 'splash'; sourceId: string; primaryId: string; abilityId: string; modifier: number; formula: string }
+
+/**
+ * The opening roll (02-game-setup): each player rolls a die and the higher roll is Player A.
+ * Until it is settled the seats are provisional. `rolls` follow the players if they swap seats.
+ */
+export interface OpeningRoll {
+  rolls: Record<SeatId, number | null>
+  /** The face both players rolled last time, if it was a tie and they must roll again. */
+  tie: number | null
 }
 
 /**
@@ -155,6 +177,10 @@ export interface MatchState {
   status: MatchStatus
   playMode: PlayMode
   players: Record<SeatId, MatchPlayer>
+  /** Seat of the player who opened the room; they can end up as Player B (absent: A). */
+  hostSeat?: SeatId
+  /** Absent or null when the match skips the opening roll (practice squads, older rooms). */
+  opening?: OpeningRoll | null
   lists: Record<SeatId, TeamList | null>
   buildings: BoardBuilding[]
   /** Terrain blocks (absent on older states: none). */
@@ -175,6 +201,8 @@ export interface MatchState {
   /** Monotonic counter used to mint unique log ids. */
   logSeq: number
   lastRoll: DiceRollView | null
+  /** Attacks to make after the current roll resolves. */
+  followUps?: FollowUp[]
   /** In-progress activation, or null between activations. */
   activation: ActivationState | null
   /** Epic movement waiting to be taken or skipped (Forward, Go Forth My Minions). */
@@ -183,7 +211,7 @@ export interface MatchState {
   objectives: ObjectiveMarker[]
   /** Current setup step while status is 'setup' (absent on older states: 'buildings'). */
   setupStep?: SetupStep
-  /** Seat placing next during the 'terrain' and 'objectives' steps. */
+  /** Seat placing next during the 'buildings', 'terrain' and 'objectives' steps. */
   setupSeat?: SeatId | null
   /** Seats that have finished deploying during the 'deploy' step. */
   deployReady?: SeatId[]
@@ -222,6 +250,8 @@ export function createMatchState(opts: CreateMatchOptions): MatchState {
       A: { uid: 'local-a', name: opts.hostName ?? 'Host', faction: null, ready: false },
       B: { uid: 'local-b', name: 'Player B', faction: null, ready: false },
     },
+    hostSeat: 'A',
+    opening: { rolls: { A: null, B: null }, tie: null },
     lists: { A: null, B: null },
     buildings: defaultBuildings(),
     round: 1,

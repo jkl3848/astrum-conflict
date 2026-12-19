@@ -157,6 +157,31 @@ export function canEditSeat(state: MatchState, seat: SeatId, viewer: SeatId | nu
   return seat === viewer
 }
 
+/** The opening roll is settled (or this match skips it), so the seats are final. */
+export function seatsDecided(state: Pick<MatchState, 'opening'>): boolean {
+  const o = state.opening
+  return !o || (o.rolls.A !== null && o.rolls.B !== null)
+}
+
+/** Names that only restate a seat. They follow the seat, not the person, after the roll. */
+export function isDefaultName(name: string): boolean {
+  return /^(|host|guest|player [ab])$/i.test(name.trim())
+}
+
+/** What to call the person in `seat` around the opening roll, when seat letters may change. */
+export function rollerName(state: MatchState, seat: SeatId): string {
+  const { name } = state.players[seat]
+  if (!isDefaultName(name)) return name
+  const host = seat === (state.hostSeat ?? 'A')
+  if (state.playMode === 'online') return host ? 'Host' : 'Guest'
+  return host ? 'First player' : 'Second player'
+}
+
+/** Units whose player still has to say whether they spend a Shield against the current attack. */
+export function shieldChoices(state: MatchState): UnitState[] {
+  return (state.lastRoll?.awaitingShield ?? []).map((id) => findUnit(state, id)).filter((u): u is UnitState => Boolean(u))
+}
+
 /** Both seats have a non-empty list. */
 export function canStart(state: MatchState): boolean {
   return Boolean(state.lists.A?.units.length && state.lists.B?.units.length)

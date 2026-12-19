@@ -10,7 +10,9 @@ import { ensureSignedIn, firebaseConfigured, getDb, getFirebaseFunctions } from 
 export interface SeatTicket {
   gameId: string
   code: string
+  /** Seat when connecting; the opening roll can change it, so look it up by `uid`. */
   seat: SeatId
+  uid: string
 }
 
 export interface PublicSnapshot {
@@ -56,14 +58,14 @@ async function requireUid(): Promise<string> {
 }
 
 export async function createOnlineGame(name: string): Promise<SeatTicket> {
-  await requireUid()
-  return call<SeatTicket>('createGame', { name })
+  const uid = await requireUid()
+  return { ...(await call<Omit<SeatTicket, 'uid'>>('createGame', { name })), uid }
 }
 
 /** Seats the caller as B, or returns their existing seat (host or refresh). */
 export async function joinOnlineGame(code: string, name: string): Promise<SeatTicket> {
-  await requireUid()
-  return call<SeatTicket>('joinGame', { code, name })
+  const uid = await requireUid()
+  return { ...(await call<Omit<SeatTicket, 'uid'>>('joinGame', { code, name })), uid }
 }
 
 export function sendAction(gameId: string, action: MatchAction, expectedVersion?: number): Promise<DispatchResult> {

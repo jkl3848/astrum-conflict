@@ -9,6 +9,8 @@ const props = defineProps<{
   h: number
   entrance?: EntranceDir
   selected?: boolean
+  /** Aimed somewhere it may not stand. */
+  invalid?: boolean
 }>()
 
 const emit = defineEmits<{ select: [] }>()
@@ -16,7 +18,7 @@ const emit = defineEmits<{ select: [] }>()
 const T = 0.1
 const H = 1.35
 const gap = 0.7
-const color = computed(() => (props.selected ? '#8d7aad' : '#6d5c86'))
+const color = computed(() => (props.invalid ? '#c0392b' : props.selected ? '#8d7aad' : '#6d5c86'))
 
 const walls = computed(() => {
   const e = props.entrance ?? 'S'
