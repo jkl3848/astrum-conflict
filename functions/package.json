@@ -16,14 +16,14 @@
     "test:online": "vitest run --config vitest.online.config.ts"
   },
   "dependencies": {
-    "firebase-admin": "^13.0.2",
-    "firebase-functions": "^6.3.0"
+    "firebase-admin": "^14.7.0",
+    "firebase-functions": "^7.4.1"
   },
   "devDependencies": {
     "@astrum/game": "*",
-    "@firebase/rules-unit-testing": "^5.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "esbuild": "^0.28.2",
-    "firebase": "^12.19.0",
+    "firebase": "^13.5.1",
     "typescript": "^5.7.0",
     "vitest": "^3.2.7"
   }
