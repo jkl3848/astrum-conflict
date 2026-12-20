@@ -1,7 +1,7 @@
 import { allStatuses, gameConstants, getCharacter, getUpgrade } from '../content/bundle.js'
 import { distance } from '../engine/distance.js'
 import { deriveUnitStats } from '../engine/stats.js'
-import type { Ability, Pos, StatusId, Upgrade, UnitState } from '../types.js'
+import type { Ability, Pos, StatusId, Upgrade, UpgradeEffect, UpgradeLimits, UnitState } from '../types.js'
 
 /** Rules-derived facts about a unit that are written on its card (keywords and passive text). */
 export interface UnitTraits {
@@ -22,6 +22,31 @@ export const CORRUPTED_ID = 'corrupted'
 
 export function upgradesOf(u: Pick<UnitState, 'upgradeIds'>): Upgrade[] {
   return u.upgradeIds.map((id) => getUpgrade(id)).filter((up): up is Upgrade => Boolean(up))
+}
+
+export interface UpgradeRule<T extends UpgradeEffect['type']> {
+  /** Upgrade id: also the key its Exhaust and Usage are tracked under. */
+  id: string
+  name: string
+  effect: Extract<UpgradeEffect, { type: T }>
+}
+
+/** The unit's upgrade effects of one type. */
+export function upgradeRules<T extends UpgradeEffect['type']>(
+  u: Pick<UnitState, 'upgradeIds'>,
+  type: T,
+): UpgradeRule<T>[] {
+  return upgradesOf(u).flatMap((up) =>
+    up.effects
+      .filter((e): e is Extract<UpgradeEffect, { type: T }> => e.type === type)
+      .map((effect) => ({ id: up.id, name: up.name, effect })),
+  )
+}
+
+/** Whether an upgrade effect is neither exhausted nor out of uses. */
+export function upgradeReady(u: Pick<UnitState, 'exhausted' | 'usesSpent'>, rule: { id: string; effect: UpgradeLimits }): boolean {
+  if (rule.effect.exhaust && u.exhausted.includes(rule.id)) return false
+  return rule.effect.usage === undefined || (u.usesSpent?.[rule.id] ?? 0) < rule.effect.usage
 }
 
 /** Abilities a unit has after upgrades. */

@@ -4,6 +4,7 @@ import { getCharacter, type Faction, type TeamList } from '@astrum/game'
 import { useSavedTeamsStore } from '../stores/savedTeams'
 import { useTeamBuilderStore } from '../stores/teamBuilder'
 import TeamBuilderForm from './TeamBuilderForm.vue'
+import CharacterArt from './CharacterArt.vue'
 
 const props = defineProps<{
   seat: 'A' | 'B'
@@ -48,8 +49,14 @@ function confirmDraft() {
 
     <div v-if="selected" class="mt-3 rounded border-2 border-[var(--color-teal)] bg-black/30 p-3">
       <div class="font-bold">{{ selected.name }}</div>
-      <ul class="mt-1 text-sm text-white/80">
-        <li v-for="(u, i) in selected.units" :key="i">{{ getCharacter(u.characterId)?.name }}</li>
+      <ul class="mt-2 flex flex-wrap gap-2">
+        <li v-for="(u, i) in selected.units" :key="i" class="w-16 text-center text-[11px] leading-tight">
+          <div
+            class="mb-1 h-16 w-16 overflow-hidden rounded-full border-[3px] border-black shadow-[0_0_0_2px_var(--color-paper)]"
+            :style="{ background: `var(--dots), var(--color-${selected.faction === 'villains' ? 'villain-red' : 'hero-blue'})` }"
+          ><CharacterArt :id="u.characterId" face /></div>
+          {{ getCharacter(u.characterId)?.name }}
+        </li>
       </ul>
       <button type="button" class="mt-2 text-xs underline text-white/70" @click="emit('clear')">Change list</button>
     </div>
@@ -81,7 +88,7 @@ function confirmDraft() {
             <h2 class="comic-title text-2xl">Draft · Player {{ seat }}</h2>
             <button type="button" class="comic-btn secondary !py-1 !px-3 text-sm" @click="drafting = false">Cancel</button>
           </div>
-          <div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1">
+          <div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden -ml-1 px-1 pt-1">
             <TeamBuilderForm :lock-faction="Boolean(faction)" compact>
               <template #actions>
                 <button

@@ -69,6 +69,18 @@ export interface DiceRollView {
   cleanse?: boolean
   /** Status the attacker gives one hit target when the roll resolves (Timber!). */
   choose?: { status: StatusId; count: number } | null
+  /** Extra modifier on single dice, by index (Damage Boost). */
+  bonus?: number[]
+  /** Upgrades already used on this roll that work once per roll (Damage Boost). */
+  diceUpgrades?: string[]
+  /** Extra damage to each target if a crit is rolled (Spiked Hammer). */
+  critDamage?: number
+  /** The attacker is done with the dice; only defenders' reactions and `choose` are left. */
+  locked?: boolean
+  /** Guardians have been asked about this roll's damage. */
+  guarded?: boolean
+  /** Who the attacker picked for `choose`, kept while defenders react. */
+  chosenUnitId?: string | null
   /** Dice to throw once the defenders have answered `awaitingShield`. */
   dice?: number
   /**
@@ -78,8 +90,26 @@ export interface DiceRollView {
   awaitingShield?: string[]
 }
 
-/** An attack waiting its turn after the current one: Counters, then splash. */
+/**
+ * An optional upgrade effect waiting for its player's answer (the `react` action). Play stops
+ * until every reaction is answered, oldest first. `unitId` is the unit with the upgrade.
+ */
+export type Reaction = { unitId: string; upgradeId: string } & (
+  | /** Quick Step: make the attacker reroll 1 die. */ { kind: 'reroll' }
+  | /** Guardian: take 1 damage so `targetId` takes 1 less. */ { kind: 'guard'; targetId: string }
+  | /** Not On My Watch: raise `targetId`. `recovered`: it happened in the Recovery Phase. */ {
+      kind: 'raise'
+      targetId: string
+      hp: number
+      recovered?: boolean
+    }
+  | /** Quick Escape, Charge, Reposition: move for free. */ { kind: 'move'; spaces: number; recovered?: boolean }
+)
+export type ReactionKind = Reaction['kind']
+
+/** An attack waiting its turn after the current one: Counters, Overwatch, then splash. */
 export type FollowUp =
+  | { type: 'overwatch'; defenderId: string; attackerId: string }
   | { type: 'counter'; defenderId: string; attackerId: string }
   | { type: 'splash'; sourceId: string; primaryId: string; abilityId: string; modifier: number; formula: string }
 
@@ -159,6 +189,10 @@ export interface ActivationState {
   targeted?: string[]
   /** The unit took its final action: nothing but ending the activation is left. */
   ending?: boolean
+  /** Its end-of-activation movement (Charge, Reposition) has been offered. */
+  endMoves?: boolean
+  /** Status tokens spent on movement measured from `origin` (Fire Boost). */
+  moveTokens?: number
 }
 
 /** Movement an Epic Card granted, taken before the player does anything else. */
@@ -203,6 +237,8 @@ export interface MatchState {
   lastRoll: DiceRollView | null
   /** Attacks to make after the current roll resolves. */
   followUps?: FollowUp[]
+  /** Optional upgrade effects waiting for an answer. */
+  reactions?: Reaction[]
   /** In-progress activation, or null between activations. */
   activation: ActivationState | null
   /** Epic movement waiting to be taken or skipped (Forward, Go Forth My Minions). */

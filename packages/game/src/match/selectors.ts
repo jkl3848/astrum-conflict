@@ -1,6 +1,6 @@
 import { gameConstants, getCharacter } from '../content/bundle.js'
 import { hasLineOfSight, reachableSquares, type BoardBlockers } from '../engine/distance.js'
-import type { Ability, UnitState } from '../types.js'
+import type { Ability, AttackKind, DieControlMode, UnitState } from '../types.js'
 import { buildingAt, buildingWallKeys, cellKey, MAP_SIZE, type SeatId, type TerrainPiece } from './board.js'
 import {
   abilityNeedsTarget,
@@ -12,8 +12,11 @@ import {
   rangeBetween,
   unitAbilities,
   unitTraits,
+  upgradeReady,
+  upgradeRules,
+  type UpgradeRule,
 } from './rules.js'
-import type { DiceRollView, MatchState } from './state.js'
+import type { DiceRollView, MatchState, Reaction } from './state.js'
 
 export interface ReachCell {
   key: string
@@ -32,6 +35,8 @@ export interface MoveAnchor {
   y: number
   free: number
   energy: number
+  /** Status tokens that can pay for movement too (Fire Boost: Heat). */
+  tokens: number
 }
 
 export function findUnit(state: MatchState, unitId: string | null | undefined): UnitState | null {
@@ -59,11 +64,18 @@ export function moveAnchor(state: MatchState, unit: UnitState): MoveAnchor {
       y: act.origin.y,
       free: act.freeBudget,
       energy: act.energyBudget,
+      tokens: moveTokens(unit) + (act.moveTokens ?? 0),
     }
   }
   // Slow: cannot take free movement.
   const free = unit.statuses.slow ? 0 : unit.activated ? 0 : freeMovementFor(unit)
-  return { x: unit.pos.x, y: unit.pos.y, free, energy: unit.energy }
+  return { x: unit.pos.x, y: unit.pos.y, free, energy: unit.energy, tokens: moveTokens(unit) }
+}
+
+/** Tokens the unit can spend on movement instead of Energy (Fire Boost: Heat). */
+export function moveTokens(u: UnitState): number {
+  const rule = upgradeRules(u, 'moveWithStatus')[0]
+  return rule ? (u.statuses[rule.effect.status] ?? 0) : 0
 }
 
 export function emptyBlockers(): BoardBlockers {
@@ -108,12 +120,12 @@ export function blockersFor(state: MatchState, unit: UnitState): BoardBlockers {
 /** Map of "x,y" -> movement cost from the unit's move anchor. Empty if the unit cannot act. */
 export function reachableFor(state: MatchState, unitId: string | null | undefined): Map<string, number> {
   const u = findUnit(state, unitId)
-  if (!u || !canActWith(state, u) || state.epicMoves || state.activation?.ending) return new Map<string, number>()
+  if (!u || !canActWith(state, u) || state.epicMoves || state.reactions?.length || state.activation?.ending) return new Map<string, number>()
   const hasFlight = unitTraits(u).flight
   const origin = moveAnchor(state, u)
   return reachableSquares({
     from: origin,
-    budget: origin.free + origin.energy,
+    budget: origin.free + origin.energy + origin.tokens,
     mapSize: MAP_SIZE,
     hasFlight,
     blockers: blockersFor(state, u),
@@ -135,6 +147,48 @@ export function reachCellsFor(state: MatchState, unitId: string | null | undefin
   return cells
 }
 
+/** Squares a unit can end on with `spaces` of granted movement (Epic Cards, Quick Escape, Charge...). */
+export function grantedMoveCells(state: MatchState, u: UnitState, spaces: number): ReachCell[] {
+  const reach = reachableSquares({
+    from: u.pos,
+    budget: spaces,
+    mapSize: MAP_SIZE,
+    hasFlight: unitTraits(u).flight,
+    blockers: blockersFor(state, u),
+    constants: gameConstants,
+  })
+  const cells: ReachCell[] = []
+  for (const [key, cost] of reach) {
+    const [x, y] = key.split(',').map(Number)
+    if (cost <= 0 || state.units.some((o) => o.id !== u.id && !o.downed && o.pos.x === x && o.pos.y === y)) continue
+    cells.push({ key, x, y, cost, energyCost: 0, free: true })
+  }
+  return cells
+}
+
+/** The optional upgrade effect waiting for an answer now, if any. */
+export function currentReaction(state: MatchState): Reaction | null {
+  return state.status === 'playing' ? (state.reactions?.[0] ?? null) : null
+}
+
+/** Squares the waiting reaction's movement can reach. */
+export function reactionMoveCells(state: MatchState): ReachCell[] {
+  const r = currentReaction(state)
+  const u = findUnit(state, r?.unitId)
+  return r?.kind === 'move' && u ? grantedMoveCells(state, u, r.spaces) : []
+}
+
+/** Upgrades the attacker can use on 1 die of the pending attack now (Damage Boost, Scope, Syun-Te). */
+export function dieControls(state: MatchState): (UpgradeRule<'dieControl'> & { mode: DieControlMode })[] {
+  const roll = state.lastRoll
+  const u = findUnit(state, roll?.unitId)
+  if (!roll?.pending || roll.awaitingShield || roll.locked || roll.followUp === 'counter' || !u || u.downed) return []
+  if (roll.kind !== 'melee' && roll.kind !== 'ranged') return []
+  return upgradeRules(u, 'dieControl')
+    .filter((r) => upgradeReady(u, r) && u.energy >= (r.effect.energy ?? 0) && !roll.diceUpgrades?.includes(r.id))
+    .map((r) => ({ ...r, mode: r.effect.mode }))
+}
+
 /**
  * Whether Epic hands for `seat` are visible to `viewer`. In local hotseat only the active
  * player's hand is shown; online each player sees only their own.
@@ -147,7 +201,7 @@ export function canSeeEpicHand(state: MatchState, seat: SeatId, viewer: SeatId |
 /** Epic Cards are played at the start of a turn, before any unit activates. */
 export function canPlayEpicNow(state: MatchState, viewer: SeatId | null): boolean {
   if (state.status !== 'playing') return false
-  if (state.activation || state.epicMoves) return false
+  if (state.activation || state.epicMoves || state.reactions?.length) return false
   if (state.playMode === 'local') return true
   return viewer === state.activeSeat
 }
@@ -286,16 +340,44 @@ export function consumeError(u: UnitState, ability: Ability, target: UnitState):
 }
 
 /**
- * Defense against an attack right now: printed Defense plus Siphon's "+1 Defense for every
- * Corrupted unit in Range 3" passive.
+ * Standing "+1 Shield" bonuses from upgrades: At All Costs, Last Stand, Nice Try, and Unstable
+ * Form (only against a `ranged` attack).
  */
-export function effectiveDefense(state: MatchState, u: UnitState): number {
+function upgradeDefense(state: MatchState, u: UnitState, attack?: AttackKind): number {
+  let bonus = 0
+  for (const { effect: e } of upgradeRules(u, 'defenseBonus')) {
+    switch (e.when) {
+      case 'near-objective':
+        if (state.objectives.some((o) => rangeBetween(u.pos, { x: o.x, y: o.y }) <= (e.range ?? 0))) bonus += e.amount
+        break
+      case 'per-downed-ally':
+        bonus +=
+          e.amount *
+          state.units.filter((o) => o.seat === u.seat && o.id !== u.id && o.downed && !unitTraits(o).corrupted).length
+        break
+      case 'has-bleed':
+        if (u.statuses.bleed) bonus += e.amount
+        break
+      case 'ranged-attack':
+        if (attack === 'ranged') bonus += e.amount
+        break
+    }
+  }
+  return bonus
+}
+
+/**
+ * Defense against an attack right now: printed Defense plus upgrade bonuses and Siphon's "+1
+ * Defense for every Corrupted unit in Range 3" passive. `attack` is the kind of attack, if known.
+ */
+export function effectiveDefense(state: MatchState, u: UnitState, attack?: AttackKind): number {
+  const base = u.defense + upgradeDefense(state, u, attack)
   const aura = corruptedDefenseAura(u)
-  if (!aura) return u.defense
+  if (!aura) return base
   const near = state.units.filter(
     (o) => o.seat === u.seat && !o.downed && unitTraits(o).corrupted && rangeBetween(u.pos, o.pos) <= aura.range,
   ).length
-  return u.defense + near * aura.per
+  return base + near * aura.per
 }
 
 /** Corrupted units of `seat` on the board, and how many the Corrupted card allows (its copies). */

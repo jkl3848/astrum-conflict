@@ -2,8 +2,7 @@
  * What an Epic Card lets its player choose, and which choices are legal. The reducer validates
  * with these before applying a card, and the UI uses them to build its choice panel.
  */
-import { gameConstants, getCharacter, getEpic } from '../content/bundle.js'
-import { reachableSquares } from '../engine/distance.js'
+import { getCharacter, getEpic } from '../content/bundle.js'
 import type { Ability, EpicCard, EpicEffect, StatusId, UnitState } from '../types.js'
 import { cellKey, MAP_SIZE, type SeatId } from './board.js'
 import { rangeBetween, unitTraits } from './rules.js'
@@ -12,6 +11,7 @@ import {
   corruptedCount,
   createTerrainError,
   findUnit,
+  grantedMoveCells,
   type ReachCell,
   type TargetOption,
 } from './selectors.js'
@@ -232,19 +232,5 @@ export function epicMoveCells(state: MatchState, unitId: string | null | undefin
   const moves = state.epicMoves
   const u = findUnit(state, unitId)
   if (!moves || !u || u.downed || !moves.unitIds.includes(u.id)) return []
-  const reach = reachableSquares({
-    from: u.pos,
-    budget: moves.spaces,
-    mapSize: MAP_SIZE,
-    hasFlight: unitTraits(u).flight,
-    blockers: blockersFor(state, u),
-    constants: gameConstants,
-  })
-  const cells: ReachCell[] = []
-  for (const [key, cost] of reach) {
-    const [x, y] = key.split(',').map(Number)
-    if (cost <= 0 || state.units.some((o) => o.id !== u.id && !o.downed && o.pos.x === x && o.pos.y === y)) continue
-    cells.push({ key, x, y, cost, energyCost: 0, free: true })
-  }
-  return cells
+  return grantedMoveCells(state, u, moves.spaces)
 }

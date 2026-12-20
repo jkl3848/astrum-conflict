@@ -74,10 +74,21 @@ Pushing to `main` runs every test, then deploys the security rules, TTL policies
 
 ```bash
 ASSET_SOURCE=D:\projects\minis_game npm run upload-assets
-# then upload .asset-cache contents to gs://<bucket>/art/ (not public)
 ```
 
-Clients load art with Storage `getBlob()` (see `apps/web/src/lib/art.ts`). Do **not** commit PDFs, PSDs, or card PNGs to GitHub. The one exception is the site logo, `apps/web/src/images/astrum-conflict-logo.png`, which is not covered by the MIT license.
+This takes the drawn characters from `character designs/final/transparent` (never the sculpt renders; characters without finished art show a lettered pawn), trims them, shrinks them to WebP and writes them to the gitignored `.asset-cache` folder. Nothing is uploaded.
+
+- **Dev:** `npm run dev` serves `.asset-cache` directly, so art works without Firebase.
+- **Production:** copy the folders to the private `art/` prefix, and allow the site to read the bucket (once per bucket, and again if `storage.cors.json` changes):
+
+```bash
+gsutil -m cp -r .asset-cache/characters .asset-cache/logo gs://<bucket>/art/
+gsutil cors set storage.cors.json gs://<bucket>
+```
+
+Without the art the game still works: every character shows as a lettered pawn.
+
+Clients load art with Storage `getBlob()` (see `apps/web/src/lib/art.ts`), which signs visitors in anonymously on any page that shows art. Do **not** commit PDFs, PSDs, or card PNGs to GitHub. The one exception is the site logo, `apps/web/src/images/astrum-conflict-logo.png`, which is not covered by the MIT license.
 
 ## Scripts
 

@@ -1,76 +1,82 @@
 /**
- * Upload game art to Firebase Storage (private). Never commit source art.
+ * Prepare game art for the web client. Never commit source art or the output.
  *
  * Usage:
- *   ASSET_SOURCE=D:\projects\minis_game npx tsx scripts/upload-assets.ts
+ *   ASSET_SOURCE=D:\projects\minis_game npm run upload-assets
  *
- * Requires GOOGLE_APPLICATION_CREDENTIALS or `firebase login` + project.
+ * Trims the transparent padding, shrinks to WebP, and writes to .asset-cache (gitignored). The dev
+ * server reads that folder directly; for production, copy it to the bucket's private art/ prefix
+ * (see README, Art).
  */
-import { readdirSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
-import { join, extname, basename } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
+import sharp from 'sharp'
 
 const SOURCE = process.env.ASSET_SOURCE || 'D:\\projects\\minis_game'
 const OUT = join(process.cwd(), '.asset-cache')
-const MANIFEST = join(OUT, 'manifest.json')
 
-const MAP: { key: string; src: string }[] = [
-  { key: 'logo/astrum_conflict_logo_color_trans.png', src: 'logo/astrum_conflict_logo_color_trans.png' },
-  { key: 'logo/space_background.png', src: 'logo/astrum_conflict_space_background.png' },
-  { key: 'logo/card_back.png', src: 'printables/cards/version_0_1/card_back.png' },
+interface Item {
+  key: string
+  src: string
+  /** Longest side in pixels. */
+  size: number
+  trim?: boolean
+}
+
+/**
+ * Finished, drawn art only; never the sculpt renders. Used for standees, cards, tokens and the cover.
+ * Keyed by character id. When adding one, also add its face to FACE in apps/web/src/lib/art.ts.
+ */
+const CHARACTERS: Record<string, string> = {
+  blaze: 'Blaze.png',
+  eagle: 'eagle.png',
+  'mountain-jack': 'Mountain Jack.png',
+  wolffe: 'wolffe.png',
+}
+
+const ITEMS: Item[] = [
+  ...Object.entries(CHARACTERS).map(([id, f]) => ({
+    key: `characters/${id}.webp`, src: `character designs/final/transparent/${f}`, size: 1100, trim: true,
+  })),
+  { key: 'logo/space_background.webp', src: 'logo/space_background_v1.png', size: 1920 },
+  { key: 'logo/card_back.webp', src: 'printables/cards/version_0_1/card_back.png', size: 700 },
 ]
 
-function walkPortraits() {
-  const dir = join(SOURCE, 'character_portraits')
-  if (!existsSync(dir)) return
-  for (const f of readdirSync(dir)) {
-    if (!/\.(png|jpg|jpeg|webp)$/i.test(f)) continue
-    const id = basename(f, extname(f))
-      .toLowerCase()
-      .replace(/\s+/g, '-')
-      .replace(/-portrait.*$/, '')
-    MAP.push({ key: `portraits/${id}${extname(f).toLowerCase()}`, src: `character_portraits/${f}` })
-  }
-}
-
-function walkTransparent() {
-  const dir = join(SOURCE, 'character designs/final/transparent')
-  if (!existsSync(dir)) return
-  for (const f of readdirSync(dir)) {
-    if (!/\.png$/i.test(f)) continue
-    const id = basename(f, '.png').toLowerCase().replace(/\s+/g, '-')
-    MAP.push({ key: `standees/${id}.png`, src: `character designs/final/transparent/${f}` })
-  }
-}
-
 async function main() {
-  walkPortraits()
-  walkTransparent()
-  mkdirSync(OUT, { recursive: true })
+  // Only clear what this script writes; anything else in the cache is left alone.
+  for (const dir of ['characters', 'splash']) rmSync(join(OUT, dir), { recursive: true, force: true })
 
   const manifest: Record<string, { source: string; sha256: string; storagePath: string }> = {}
-
-  for (const item of MAP) {
+  let missing = 0
+  for (const item of ITEMS) {
     const full = join(SOURCE, item.src)
     if (!existsSync(full)) {
       console.warn('skip missing', item.src)
+      missing++
       continue
     }
-    const buf = readFileSync(full)
-    const sha = createHash('sha256').update(buf).digest('hex')
-    const storagePath = `art/${item.key}`
-    manifest[item.key] = { source: item.src, sha256: sha, storagePath }
-    // Copy into cache for inspection / future sharp resize pipeline
+    let img = sharp(readFileSync(full))
+    if (item.trim) img = img.trim({ threshold: 8 })
+    const buf = await img
+      .resize({ width: item.size, height: item.size, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 86, alphaQuality: 95 })
+      .toBuffer()
     const dest = join(OUT, item.key)
-    mkdirSync(join(dest, '..'), { recursive: true })
+    mkdirSync(dirname(dest), { recursive: true })
     writeFileSync(dest, buf)
-    console.log('cached', storagePath, `(${buf.length} bytes)`)
+    const storagePath = `art/${item.key}`
+    manifest[item.key] = {
+      source: item.src,
+      sha256: createHash('sha256').update(buf).digest('hex'),
+      storagePath,
+    }
+    console.log('cached', storagePath, `(${Math.round(buf.length / 1024)} kB)`)
   }
 
-  writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2))
-  console.log(`\nWrote ${Object.keys(manifest).length} entries to ${MANIFEST}`)
-  console.log('Next: use Firebase Admin or `gsutil -m cp -r .asset-cache/** gs://<bucket>/art/` with private rules.')
-  console.log('Client must load via Storage getBlob() — never public download URLs.')
+  writeFileSync(join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 2))
+  console.log(`\nWrote ${Object.keys(manifest).length} files to ${OUT}${missing ? `, ${missing} missing` : ''}.`)
+  console.log('The dev server uses them now. To publish them, see README, Art.')
 }
 
 main().catch((e) => {

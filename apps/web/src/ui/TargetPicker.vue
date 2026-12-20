@@ -29,7 +29,7 @@ function terrainLabel(id: string) {
 </script>
 
 <template>
-  <div v-if="ability" class="rounded border-2 border-[var(--color-banner)] bg-black/50 p-2">
+  <div v-if="ability" class="border-[3px] border-[var(--color-ink)] bg-[var(--color-board)] p-2 text-white">
     <div class="flex items-center justify-between gap-2">
       <p class="text-xs font-bold uppercase text-[var(--color-banner)]">
         {{ ability.name }} · range {{ formatRange(ability) }} ·
@@ -37,10 +37,10 @@ function terrainLabel(id: string) {
       </p>
       <button type="button" class="text-xs underline text-white/70" @click="store.cancelTargeting()">Cancel</button>
     </div>
-    <p v-if="ability.createTerrain" class="mt-1 text-[11px] text-white/60">
+    <p v-if="ability.createTerrain" class="mt-1 text-[11px] text-white/80">
       Click a blue square on the board. Any Ice Wall already on the field shatters.
     </p>
-    <p v-else class="mt-1 text-[11px] text-white/60">Click a highlighted unit on the board or below.</p>
+    <p v-else class="mt-1 text-[11px] text-white/80">Click a highlighted unit on the board or below.</p>
     <ul class="mt-2 space-y-1">
       <li v-for="o in options" :key="o.unitId">
         <button
@@ -67,6 +67,6 @@ function terrainLabel(id: string) {
         </button>
       </li>
     </ul>
-    <p v-if="store.targetError" class="mt-2 text-xs text-[var(--color-villain-red)]">{{ store.targetError }}</p>
+    <p v-if="store.targetError" class="mt-2 text-xs text-[var(--color-alert)]">{{ store.targetError }}</p>
   </div>
 </template>

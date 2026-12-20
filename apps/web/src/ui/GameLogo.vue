@@ -12,7 +12,7 @@ withDefaults(
   {
     to: '/',
     maxHeightClass: 'max-h-20',
-    priority: 'lazy',
+    priority: 'eager',
   },
 )
 </script>
@@ -22,10 +22,10 @@ withDefaults(
     <img
       :src="logo"
       alt="Astrum Conflict"
-      class="w-auto drop-shadow-[4px_4px_0_#0d3d5c]"
+      class="w-auto"
       :class="maxHeightClass"
       :loading="priority"
-      decoding="async"
+      decoding="sync"
     />
   </component>
 </template>

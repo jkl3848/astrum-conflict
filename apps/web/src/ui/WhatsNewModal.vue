@@ -36,8 +36,8 @@ function dismiss() {
       @keydown.esc="dismiss"
     >
       <button class="absolute inset-0 bg-black/70" type="button" aria-label="Close" tabindex="-1" @click="dismiss" />
-      <div class="ink-panel relative z-10 max-w-lg w-full p-5 starfield overflow-hidden">
-        <div class="absolute -right-2 -top-2 rotate-12 bg-[var(--color-villain-red)] border-2 border-black px-3 py-1 comic-title text-sm">
+      <div class="ink-panel relative z-10 w-full max-w-lg p-5">
+        <div class="comic-title absolute -right-3 -top-4 rotate-6 border-[3px] border-black bg-[var(--color-villain-red)] px-3 py-1 text-lg shadow-[var(--die-cut)]">
           NEW ISSUE!
         </div>
         <h2 id="whats-new-title" class="comic-title text-3xl text-[var(--color-teal)]">What's New</h2>
