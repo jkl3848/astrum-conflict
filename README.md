@@ -64,10 +64,11 @@ Offline play works without these steps (`npm run dev` → Create Game → Quick 
 
 ### Deploying from CI
 
-Pushing to `main` builds and deploys **Hosting only**; functions and security rules still need `npm run deploy`. The workflow needs, under Settings → Secrets and variables → Actions:
+Pushing to `main` runs every test, then deploys the security rules, TTL policies, functions and site, in that order. Finish the one-time Console steps above first: until billing is on and the Firestore database and Storage bucket exist, the deploy fails. The workflow needs, under Settings → Secrets and variables → Actions:
 
 - **Variables:** the `VITE_FIREBASE_*` values from `apps/web/.env.local`. Copy them all with `gh variable set -f apps/web/.env.local`. `VITE_RECAPTCHA_SITE_KEY` is optional.
-- **Secret:** `FIREBASE_SERVICE_ACCOUNT`, a service account key JSON for the project.
+- **Variable, optional:** `ENFORCE_APP_CHECK` set to `true` makes the functions refuse callers without an App Check token. Set it once `VITE_RECAPTCHA_SITE_KEY` is live and the App Check page in the Console shows verified requests.
+- **Secret:** `FIREBASE_SERVICE_ACCOUNT`, a service account key JSON for the project. Its account needs the Firebase Admin, Cloud Functions Admin, Service Account User and Service Usage Consumer roles.
 
 ### Art (private)
 

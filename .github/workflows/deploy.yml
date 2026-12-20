@@ -3,8 +3,11 @@ name: Deploy
 on:
   push:
     branches: [main]
+  # No branch filter, so pull requests stacked on another branch are checked too.
   pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -19,11 +22,38 @@ jobs:
       - run: npm run content:check
       - run: npm test
       - run: npm run build
+      - run: npm run typecheck -w @astrum/functions
+      - run: npm run test:functions
+      - run: npm run build:functions
+
+  # Security rules, and a match between two players through the real functions.
+  emulators:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      # One after the other: they use the same ports.
+      - run: npm run test:rules
+      - run: npm run test:online
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: check
+    needs: [check, emulators]
     runs-on: ubuntu-latest
+    # Never two deploys at once, and never cancel one halfway.
+    concurrency: production
     # Vite bakes these into the public bundle, so they are repository variables, not secrets.
     env:
       VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
@@ -35,9 +65,13 @@ jobs:
       # Optional: Analytics and App Check
       VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID }}
       VITE_RECAPTCHA_SITE_KEY: ${{ vars.VITE_RECAPTCHA_SITE_KEY }}
+      # 'true' makes the functions refuse callers without an App Check token
+      ENFORCE_APP_CHECK: ${{ vars.ENFORCE_APP_CHECK }}
     steps:
       # Without these the build still succeeds, but ships with online play disabled.
-      - name: Check Firebase web config
+      - name: Check deploy settings
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           missing=0
           for name in API_KEY AUTH_DOMAIN PROJECT_ID STORAGE_BUCKET MESSAGING_SENDER_ID APP_ID; do
@@ -47,6 +81,14 @@ jobs:
               missing=1
             fi
           done
+          if [ -z "$SERVICE_ACCOUNT" ]; then
+            echo "::error::Repository secret FIREBASE_SERVICE_ACCOUNT is not set (see README, Deploying from CI)"
+            missing=1
+          fi
+          if [ "$ENFORCE_APP_CHECK" = "true" ] && [ -z "$VITE_RECAPTCHA_SITE_KEY" ]; then
+            echo "::error::ENFORCE_APP_CHECK needs VITE_RECAPTCHA_SITE_KEY, or every player would be refused"
+            missing=1
+          fi
           exit $missing
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,9 +97,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          channelId: live
-          projectId: astrum-conflict
+      - name: Write deploy credentials and functions settings
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/service-account.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/service-account.json" >> "$GITHUB_ENV"
+          if [ "$ENFORCE_APP_CHECK" = "true" ]; then
+            echo "ENFORCE_APP_CHECK=true" > functions/.env.astrum-conflict
+          fi
+      # The site goes last, so it never calls functions that are not there yet.
+      - run: npx firebase deploy --only firestore,storage --project astrum-conflict --non-interactive
+      # --force: remove functions deleted from the code, and set the cleanup policy for old builds.
+      - run: npx firebase deploy --only functions --project astrum-conflict --non-interactive --force
+      - run: npx firebase deploy --only hosting --project astrum-conflict --non-interactive
+      - name: Remove deploy credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/service-account.json"

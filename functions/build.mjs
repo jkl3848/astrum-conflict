@@ -2,6 +2,10 @@
 // single CommonJS file. @astrum/game is not published to npm and its dist uses
 // JSON imports Node cannot load directly, so it must be inlined; firebase-admin
 // and firebase-functions stay external and are installed by Cloud Build.
+// Do not list @astrum/game in functions/package.json, even as a dev dependency: Cloud Build
+// runs npm install on that file alone and fails on a package it cannot find. The root
+// workspace already links it for local builds and tests.
+// The build script compiles @astrum/game first, so the bundle never holds old rules.
 import { rmSync } from 'node:fs'
 import { build } from 'esbuild'
 

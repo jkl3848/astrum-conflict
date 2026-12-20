@@ -11,5 +11,4 @@
    - Enable **App Check** with reCAPTCHA Enterprise; add the web site key to `VITE_RECAPTCHA_SITE_KEY`
    - Enforce App Check on Firestore, Storage, and Functions when ready
 5. Copy web config into `apps/web/.env.local`
-6. `firebase deploy --only firestore:rules,storage,functions,hosting`
-7. TTL: see `firestore.ttl.md`
+6. `npm run deploy` (rules, TTL policies, functions and site; for TTL see `firestore.ttl.md`)
